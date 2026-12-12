@@ -78,7 +78,7 @@
     "@types/sarif": "^2.1.7",
     "@vitejs/plugin-react": "^6.3.0",
     "autoprefixer": "^10.4.18",
-    "eslint": "^8.57.0",
+    "eslint": "^10.17.0",
     "eslint-config-next": "^15.5.27",
     "jsdom": "^24.0.0",
     "postcss": "^8.5.29",
