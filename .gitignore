@@ -21,7 +21,6 @@ next-env.d.ts
 *.crt
 
 # Always keep example configuration templates tracked
-!.env.example
 
 # Analysis artifacts & temporary storage
 /tmp/arbor-clones
