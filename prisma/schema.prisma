@@ -1,0 +1,141 @@
+// Arbor — Minimal Schema (User + Project + Analysis + GitHubAccount)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProjectStatus {
+  active
+  archived
+}
+
+enum AnalysisStatus {
+  queued
+  cloning
+  analyzing
+  completed
+  failed
+}
+
+model User {
+  id             String  @id @default(cuid())
+  email          String  @unique
+  name           String
+  avatarUrl      String?
+  githubId       Int     @unique
+  githubUsername String
+
+  // GitHub OAuth token (encrypted at application layer)
+  githubAccessToken String?
+  tokenExpiresAt    DateTime?
+  tokenScope        String?
+
+  projects       Project[]
+  githubAccounts GitHubAccount[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Project {
+  id          String  @id @default(cuid())
+  userId      String
+  name        String
+  slug        String
+  description String?
+
+  // Repository info
+  repoFullName  String
+  repoUrl       String
+  defaultBranch String  @default("main")
+  repoPrivate   Boolean @default(false)
+
+  // Denormalized from latest analysis (for dashboard performance)
+  detectedStack Json?
+  latestScores  Json?
+
+  // Status
+  status         ProjectStatus @default(active)
+  lastAnalyzedAt DateTime?
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analyses Analysis[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, slug])
+  @@unique([userId, repoFullName])
+  @@index([userId, status])
+}
+
+model GitHubAccount {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  username    String
+  accountName String?
+  accessToken String
+  tokenType   String   @default("oauth")
+  avatarUrl   String?
+  scope       String?
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, username])
+  @@index([userId])
+}
+
+model Analysis {
+  id        String @id @default(cuid())
+  projectId String
+
+  status          AnalysisStatus @default(queued)
+  analysisVersion Int            @default(1)
+
+  // Git info (populated after clone)
+  commitSha     String?
+  commitMessage String?
+  branch        String
+
+  // Scores (0-100, null until completed)
+  overallScore       Int?
+  architectureScore  Int?
+  techDebtScore      Int?
+  performanceScore   Int?
+  documentationScore Int?
+  securityScore      Int?
+  designSystemScore  Int?
+
+  // Denormalized finding totals for list views.
+  findingsCount         Int?
+  criticalFindingsCount Int?
+
+  // Detailed results (JSON, null until completed)
+  techStack       Json?
+  structure       Json?
+  findings        Json?
+  dependencyGraph Json?
+  metrics         Json?
+  designSystem    Json?
+
+  durationMs   Int?
+  errorMessage String?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([projectId, status])
+  @@index([status])
+}

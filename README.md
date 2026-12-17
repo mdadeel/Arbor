@@ -1,0 +1,72 @@
+# Arbor
+
+Deterministic codebase architecture and health reports for GitHub repositories. Arbor parses JavaScript and TypeScript with Babel AST tooling, maps local imports, runs explicit static checks, and stores inspectable reports (scores, structure, dependency graph, findings) — no AI provider required and no source files retained after analysis.
+
+## Stack
+
+- Next.js 15 (App Router), React 18, TypeScript, Tailwind CSS
+- tRPC v11 + TanStack Query + Zod
+- PostgreSQL + Prisma (4 models: `User`, `Project`, `Analysis`, `GitHubAccount`)
+- NextAuth.js v4 with GitHub OAuth
+- Babel parser/traverse for analysis, React Flow + dagre for the module graph
+
+## Features
+
+- GitHub sign-in and repository connection (projects are private to their owner)
+- Architecture map (module import graph with circular dependency detection)
+- Health scores across architecture, tech debt, performance, documentation, security, and design system
+- Static findings with file/line evidence (secrets patterns, undocumented env vars, unused deps, dead exports, `any` usage, accessibility, etc.)
+- Markdown and JSON report export
+- Database-backed analysis queue processed by `GET /api/worker/process`
+
+## Local Setup
+
+1. Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `NEXTAUTH_SECRET`, `ENCRYPTION_SECRET`, and (optionally) `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`. Set `GITHUB_CLIENT_ID`/`SECRET` for GitHub sign-in with callback URL `http://localhost:3000/api/auth/callback/github`.
+2. Install and configure:
+
+   ```bash
+   npm install
+   npm run db:push
+   npm run dev
+   ```
+
+3. Trigger queued analyses by calling the processor with the `CRON_SECRET` bearer token:
+
+   ```bash
+   curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/worker/process
+   ```
+
+   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron.
+
+## Scripts
+
+- `npm run typecheck` — `tsc --noEmit`
+- `npm run lint` — ESLint (zero warnings)
+- `npm run test` — Vitest unit tests
+- `npm run analyze:local -- <dir>` — run the analysis engine against a local directory without a database
+- `npm run build` — Prisma generate + Next.js production build
+
+## Deployment
+
+- **Vercel:** set `DATABASE_URL`, `NEXTAUTH_SECRET`, `ENCRYPTION_SECRET`, `NEXTAUTH_URL`, `APP_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `CRON_SECRET`; run `npx prisma db push` against the database once.
+- **Docker Compose:** `cp .env.example .env && docker compose up -d --build` starts PostgreSQL, applies the Prisma schema, runs the app, and schedules the processor every 60 seconds (no Redis required).
+
+## Environment Variables
+
+Validated in `src/lib/env.ts`:
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | yes | — | PostgreSQL connection URL |
+| `NEXTAUTH_SECRET` | yes | — | NextAuth session secret |
+| `ENCRYPTION_SECRET` | yes | — | AES-256-GCM key for stored GitHub tokens |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | no | `""` | GitHub OAuth App credentials |
+| `CRON_SECRET` | no | `""` | Bearer token for `/api/worker/process` |
+| `APP_URL` | no | `https://arborgit.vercel.app` | Canonical base URL |
+| `CLONE_BASE_DIR` | no | `/tmp/arbor-clones` | Temporary clone directory |
+| `CLONE_TIMEOUT` | no | `60` | Clone timeout (seconds) |
+| `MAX_REPO_SIZE_MB` | no | `500` | Repository size limit |
+| `MAX_FILES` | no | `5000` | File count limit |
+| `MAX_FILE_SIZE_KB` | no | `100` | Per-file size limit |
+| `MAX_PARSE_FILES` | no | `2500` | Parsed file limit |
+| `ANALYSIS_TIMEOUT_MS` | no | `300000` | Analysis timeout |

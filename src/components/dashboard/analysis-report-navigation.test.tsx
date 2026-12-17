@@ -1,0 +1,23 @@
+import React from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import { Tabs } from '@/components/ui/tabs'
+import { AnalysisReportNavigation } from './analysis-report-navigation'
+
+afterEach(cleanup)
+
+describe('analysis report navigation', () => {
+  it('renders the four core report views', () => {
+    render(
+      <Tabs value="overview">
+        <AnalysisReportNavigation findingsCount={4} historyCount={2} />
+      </Tabs>
+    )
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Overview',
+      'Findings (4)',
+      'Architecture',
+      'History (2)',
+    ])
+  })
+})

@@ -1,0 +1,90 @@
+import type { Metadata } from 'next'
+import { LegalDocument, type LegalSection } from '@/components/marketing/legal-document'
+
+export const metadata: Metadata = {
+  title: 'Privacy Policy',
+  description:
+    'How Arbor handles your GitHub account data, repository analysis results, and temporary working copies.',
+  alternates: { canonical: '/privacy' },
+}
+
+const sections: LegalSection[] = [
+  {
+    id: 'scope',
+    heading: 'What this policy covers',
+    paragraphs: [
+      'This policy explains what Arbor collects when you use the Arbor website and analysis service, how that data is used, and the choices you have. It does not cover third-party services you choose to connect, such as GitHub, which has its own privacy policy.',
+    ],
+  },
+  {
+    id: 'collected',
+    heading: 'Information we collect',
+    paragraphs: ['Depending on how you use Arbor, we store:'],
+    items: [
+      'Account details returned by GitHub when you sign in: username, display name, email address, avatar, and GitHub account ID.',
+      'GitHub access granted through OAuth. Arbor requests the read:user, user:email, and repo scopes. Access tokens are encrypted at rest with AES-256-GCM.',
+      'Repository metadata: repository name, URL, default branch, visibility, and the projects you connect.',
+      'Analysis results: scores, module structure, import relationships, and findings with file paths and line numbers.',
+      'Environment documentation status: variable names referenced by source code and whether they appear in your env example file. Arbor does not store environment variable values.',
+    ],
+  },
+  {
+    id: 'working-copies',
+    heading: 'Temporary working copies',
+    paragraphs: [
+      'To analyze a repository, Arbor clones it into temporary storage on the analysis server. The working copy is deleted when processing finishes, whether it succeeds or fails. Stored reports contain derived results, such as scores, structure, and findings, rather than complete source files.',
+    ],
+  },
+  {
+    id: 'use',
+    heading: 'How we use information',
+    paragraphs: [
+      'We use this information to run analyses, show reports to you, keep accounts secure, and respond to support requests. We do not sell personal information, and we do not use repository content to train AI models. The audit is rule-based and does not send source code to an AI service.',
+    ],
+  },
+  {
+    id: 'sharing',
+    heading: 'Who we share information with',
+    paragraphs: [
+      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. We may also disclose information when required by law.',
+    ],
+  },
+  {
+    id: 'retention',
+    heading: 'How long we keep information',
+    paragraphs: [
+      'Working copies are deleted when each analysis finishes. Account data, projects, and reports are kept while your account is active. To request deletion of your data, use the contact process described below.',
+    ],
+  },
+  {
+    id: 'choices',
+    heading: 'Your choices',
+    paragraphs: [
+      'You can revoke Arbor’s GitHub access at any time from your GitHub settings under Applications. To request access to, correction of, or deletion of your data, open an issue at github.com/mdadeel/Arbor/issues and label it as a privacy request. Do not include personal data, tokens, or secrets in the public issue; we will follow up through GitHub.',
+    ],
+  },
+  {
+    id: 'security',
+    heading: 'Security',
+    paragraphs: [
+      'We encrypt stored GitHub tokens, restrict access to project data to the account that owns it, and rate-limit analysis requests. No online service can guarantee absolute security, so please protect your GitHub account with strong authentication.',
+    ],
+  },
+  {
+    id: 'changes',
+    heading: 'Changes to this policy',
+    paragraphs: [
+      'When we change this policy, we will update the effective date at the top of this page. Material changes will be announced in the product.',
+    ],
+  },
+]
+
+export default function PrivacyPage() {
+  return (
+    <LegalDocument
+      title="Privacy Policy"
+      intro="This page explains what Arbor stores when you connect GitHub repositories and how analysis works with temporary working copies."
+      sections={sections}
+    />
+  )
+}

@@ -1,0 +1,36 @@
+# Arbor - Codebase Architecture & Health Reports
+
+> Turn a GitHub repository into an inspectable architecture map, dependency graph, and saved health report.
+
+Last updated: 2026-12-16
+
+## Key Facts
+- Arbor analyzes GitHub repositories with Babel AST parsing and explicit static checks. It does not use a generative AI model, so the same source and rules produce the same results.
+- Full source analysis covers JavaScript and TypeScript. Stack detection also recognizes Python and Go.
+- Reports contain derived results (scores, module relationships, findings with file paths and line numbers), not complete source files. Temporary working copies are deleted after processing.
+- GitHub OAuth requests `read:user`, `user:email`, and `repo` scopes.
+- Projects and reports are private to the GitHub account that connected them. There are no public report links or public badges.
+
+## Capabilities
+- **Architecture map**: import graph of analyzed modules with circular dependency detection and module detail.
+- **Health scores**: Architecture, Tech Debt, Performance, Documentation, Security, and Design System, each 0-100 with an overall score.
+- **Findings**: deterministic static checks with rule IDs, detection method labels, file/line evidence, and confidence labels. Checks include committed-secret patterns, undocumented environment variables, unused dependencies, dead exports, explicit `any` usage, console logs, accessibility, and hardcoded design colors.
+- **Exports**: Markdown and JSON report downloads (owner only).
+- **Async processing**: queues are stored in PostgreSQL and processed by `GET /api/worker/process` with a `CRON_SECRET` bearer token.
+
+## How It Works
+1. Sign in with GitHub and connect a repository.
+2. Arbor queues an analysis; the scheduled processor clones the repository into a temporary directory, runs the static analysis, stores the report, and deletes the working copy.
+3. Open the report to review Overview, Architecture, Findings, and History tabs, or download Markdown/JSON.
+
+## FAQ
+- **Does Arbor store or train on my repository code?** No. Temporary clones are deleted after each run, and saved reports contain derived results rather than complete source files.
+- **How are scores calculated?** Deterministic heuristics over parsed structure, dependencies, documentation, security patterns, and design-system usage. Design-system weight is omitted for projects without UI components.
+- **Are results guaranteed?** No. Reports cover only the checks Arbor implements and are a starting point for review, not proof of absence or presence of defects.
+- **What are the usage limits?** 10 analyses per hour per account.
+
+## Canonical URLs
+- Website: https://arborgit.vercel.app
+- Sign In: https://arborgit.vercel.app/login
+- Privacy Policy: https://arborgit.vercel.app/privacy
+- Terms of Service: https://arborgit.vercel.app/terms
