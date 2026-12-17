@@ -395,8 +395,21 @@ export function runAnalysis(
   const designSystem = auditDesignSystem(repoDir, files, readBoundedText, componentSummary)
   checkDeadline()
   const secrets = secretFindings.filter((finding) => finding.severity === 'critical')
+  const weakSecrets = secretFindings.filter((finding) => finding.severity !== 'critical')
   const env = envCheck(repoDir, sourceEnvSet)
-  const readmeExists = fs.existsSync(path.join(repoDir, 'README.md')) || fs.existsSync(path.join(repoDir, 'readme.md'))
+  const readmePath = ['README.md', 'readme.md', 'README', 'README.mdx']
+    .map((name) => path.join(repoDir, name))
+    .find((candidate) => fs.existsSync(candidate))
+  const readmeExists = readmePath != null
+  // Presence alone says nothing: a one-line stub and a real guide both "have a README".
+  let readmeBytes = 0
+  if (readmePath) {
+    try {
+      readmeBytes = fs.statSync(readmePath).size
+    } catch {
+      readmeBytes = 0
+    }
+  }
   const commentRatio = commentLines / Math.max(1, structure.loc)
 
   const textAssetExtensions = new Set(['.css', '.scss', '.sass', '.less', '.html', '.md', '.mdx'])
@@ -538,6 +551,12 @@ export function runAnalysis(
     commentRatio: metrics.commentRatio,
     jsdocCount,
     secrets: secrets.length,
+    weakSecrets: weakSecrets.length,
+    readmeBytes,
+    analyzedFiles: parsedFiles,
+    reactFiles,
+    // Mean outgoing local imports per module: the coupling signal the graph already had.
+    avgFanOut: graphNodes.size > 0 ? edges.length / graphNodes.size : 0,
     missingEnvDocs: env.missingFromExample.length,
     hasEnvExample: env.hasExample,
     dsComponentFiles: designSystem.componentFiles,

@@ -595,7 +595,7 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
           <details className="rounded-lg border border-border/70 bg-card/35 px-3 py-2.5">
             <summary className="cursor-pointer text-xs font-medium text-foreground">How to read these scores</summary>
             <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
-              Scores are deterministic static heuristics based on the source patterns listed in Findings. They are useful for comparing trends within a repository, not as a security certification or a substitute for tests, a production build, runtime profiling, or human review. Performance and security scores cover only the signals Arbor currently measures.
+              Scores are deterministic static heuristics based on the source patterns listed in Findings. They are useful for comparing trends within a repository, not as a security certification or a substitute for tests, a production build, runtime profiling, or human review. Performance and security scores cover only the signals Arbor currently measures. A category showing &ldquo;&mdash;&rdquo; had no evidence to score and is left out of the overall figure rather than counted as full marks.
             </p>
           </details>
 

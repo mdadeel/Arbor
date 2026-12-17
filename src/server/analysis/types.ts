@@ -132,14 +132,17 @@ export interface DesignSystemAudit {
   variantComponents: number
 }
 
+/** `null` means the dimension had no evidence to score, not that it scored zero. */
+export type ScoreValue = number | null
+
 export interface Scores {
-  architecture: number
-  techDebt: number
-  performance: number
-  documentation: number
-  security: number
-  designSystem: number
-  overall: number
+  architecture: ScoreValue
+  techDebt: ScoreValue
+  performance: ScoreValue
+  documentation: ScoreValue
+  security: ScoreValue
+  designSystem: ScoreValue
+  overall: ScoreValue
 }
 
 export interface AnalysisReport {
