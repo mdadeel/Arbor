@@ -111,11 +111,10 @@ AGENTS.md
 !LICENSE
 superpowers
 
-# Added by `vercel link`
+# Vercel CLI entries. `vercel link` and `vercel env pull` each append `.env*` to the
+# end of this file, and git applies the LAST matching pattern, so that silently
+# overrides the `!.env.example` negation earlier on. Keep the negation below last and
+# re-check with `git check-ignore -v --no-index .env.example` after running the CLI.
 .vercel
 .env*
-# Re-assert the template exemption: `.env*` above is a later rule and would
-# otherwise override the `!.env.example` negation earlier in this file.
 !.env.example
-
-.env*
