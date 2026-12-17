@@ -3,37 +3,125 @@ import path from 'node:path'
 import { readText } from './walk'
 import type { Finding, ImportGraph, ProjectStructure } from './types'
 
-const SECRET_PATTERNS: [string, RegExp][] = [
-  ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
-  ['Private key', /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/],
-  ['GitHub token', /\bghp_[A-Za-z0-9]{36}\b/],
-  ['Slack token', /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/],
-  [
-    'Hardcoded credential',
-    /(?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*["'][^"']{16,}["']/i,
-  ],
-  ['Generic secret assignment',
-    /(?:private[_-]?key|client[_-]?secret)\s*[:=]\s*["'][^"']{16,}["']/i,
-  ],
+interface SecretPattern {
+  label: string
+  re: RegExp
+  /** Exact provider token formats are self-evidencing; name-based heuristics are not. */
+  confidence: 'high' | 'medium' | 'low'
+}
+
+const SECRET_PATTERNS: SecretPattern[] = [
+  // Exact provider formats — a match is strong evidence on its own.
+  { label: 'AWS access key', re: /\bAKIA[0-9A-Z]{16}\b/g, confidence: 'high' },
+  { label: 'Private key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/g, confidence: 'high' },
+  { label: 'GitHub personal access token', re: /\bghp_[A-Za-z0-9]{36}\b/g, confidence: 'high' },
+  { label: 'GitHub fine-grained token', re: /\bgithub_pat_[A-Za-z0-9_]{60,}\b/g, confidence: 'high' },
+  { label: 'GitHub OAuth/server token', re: /\bgh[ousr]_[A-Za-z0-9]{36}\b/g, confidence: 'high' },
+  { label: 'Slack token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, confidence: 'high' },
+  { label: 'Slack webhook URL', re: /https:\/\/hooks\.slack\.com\/services\/T[A-Za-z0-9_\/+-]{30,}/g, confidence: 'high' },
+  { label: 'Stripe secret key', re: /\b[sr]k_live_[A-Za-z0-9]{20,}\b/g, confidence: 'high' },
+  { label: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g, confidence: 'high' },
+  { label: 'OpenAI API key', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b/g, confidence: 'high' },
+  { label: 'Anthropic API key', re: /\bsk-ant-[A-Za-z0-9_-]{32,}\b/g, confidence: 'high' },
+  { label: 'npm access token', re: /\bnpm_[A-Za-z0-9]{36}\b/g, confidence: 'high' },
+  { label: 'SendGrid API key', re: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g, confidence: 'high' },
+  { label: 'Twilio API key', re: /\bSK[0-9a-fA-F]{32}\b/g, confidence: 'high' },
+  { label: 'JSON Web Token', re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, confidence: 'high' },
+  {
+    label: 'Database URL with inline password',
+    re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^\s:@\/"']+:[^\s:@\/"']+@/g,
+    confidence: 'high',
+  },
+  // Name-based heuristics — weaker, and the dominant source of false positives.
+  {
+    label: 'Hardcoded credential',
+    re: /(?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*["']([^"']{16,})["']/gi,
+    confidence: 'medium',
+  },
+  {
+    label: 'Generic secret assignment',
+    re: /(?:private[_-]?key|client[_-]?secret)\s*[:=]\s*["']([^"']{16,})["']/gi,
+    confidence: 'medium',
+  },
 ]
+
+/** Values that are obviously templates, not live credentials. */
+const PLACEHOLDER_RE = /replace[-_ ]?me|placeholder|example|your[-_]|change[-_ ]?me|dummy|sample|<[^>]+>|\$\{|process\.env|import\.meta|xxx+|\*{4,}|^[a-z_]+$/i
+
+/**
+ * Paths whose credential-shaped strings are expected: fixtures, examples and the
+ * `.env.example` template exist precisely to show the shape of a secret. A hit here
+ * is reported, but never as critical — otherwise every well-documented repository
+ * scores zero on security.
+ */
+const LOW_SIGNAL_PATH_RE =
+  /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|fixtures?|examples?|samples?|testdata|docs?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)\.env\.(?:example|sample|template)$/i
+
+function isLowSignalPath(relFile: string): boolean {
+  return LOW_SIGNAL_PATH_RE.test(relFile)
+}
+
+/** Hosts that identify a local or compose-internal database, not a production one. */
+const LOCAL_DB_HOST_RE = /@(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|host\.docker\.internal|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis|db|database)(?::\d+)?(?:[\/?]|$)/i
+
+/**
+ * A connection string is only evidence of a leak when it points somewhere real with a
+ * non-trivial password. `postgres://arbor:arbor@postgres:5432/arbor` in a compose file
+ * is configuration, not a credential.
+ */
+function isDevConnectionString(match: string): boolean {
+  if (LOCAL_DB_HOST_RE.test(match)) return true
+  const credentials = match.slice(match.indexOf('//') + 2, match.lastIndexOf('@'))
+  const separator = credentials.indexOf(':')
+  if (separator < 0) return false
+  const user = credentials.slice(0, separator)
+  const password = credentials.slice(separator + 1)
+  // Same value for both, or an obvious stand-in.
+  return password === user || /^(?:pass(?:word)?|secret|root|admin|test|changeme|\d{1,6})$/i.test(password)
+}
+
+/** Per-file ceiling so one generated or minified file cannot flood the report. */
+const MAX_SECRET_FINDINGS_PER_FILE = 20
 
 export function scanSecrets(text: string, relFile: string): Finding[] {
   const findings: Finding[] = []
-  for (const [label, re] of SECRET_PATTERNS) {
-    const match = text.match(re)
-    if (match) {
-      const line = text.slice(0, match.index).split('\n').length
+  const seen = new Set<string>()
+  const lowSignal = isLowSignalPath(relFile)
+
+  for (const pattern of SECRET_PATTERNS) {
+    for (const match of text.matchAll(pattern.re)) {
+      if (findings.length >= MAX_SECRET_FINDINGS_PER_FILE) return findings
+
+      // Heuristic patterns capture the value; skip template placeholders.
+      const captured = match[1]
+      if (captured && PLACEHOLDER_RE.test(captured)) continue
+      // A name-based guess inside a fixture or example is noise, not a finding.
+      if (lowSignal && pattern.confidence !== 'high') continue
+      if (pattern.label === 'Database URL with inline password' && isDevConnectionString(match[0])) continue
+
+      const line = text.slice(0, match.index ?? 0).split('\n').length
+      const key = `${pattern.label}:${line}`
+      if (seen.has(key)) continue
+      seen.add(key)
+
+      const slug = pattern.label.replace(/\W+/g, '-').toLowerCase()
+      const confidence = lowSignal ? 'low' : pattern.confidence
       findings.push({
-        id: `secret-${label.replace(/\W+/g, '-').toLowerCase()}`,
+        // Line-qualified so two hits in one repository never collide as one id.
+        id: `secret-${slug}-${relFile}-${line}`,
+        ruleId: `secret-${slug}`,
         category: 'security',
-        severity: 'critical',
-        title: `Possible ${label} committed`,
+        // Only a high-confidence hit outside test/example paths is critical.
+        severity: confidence === 'high' ? 'critical' : confidence === 'medium' ? 'warning' : 'info',
+        title: `Possible ${pattern.label} committed`,
         detail:
-          'A value matching this pattern was found in source text. The scanner cannot tell whether it is live, revoked, or a test fixture.',
-        explanation: `The line matches Arbor’s ${label.toLowerCase()} signature. Exact token formats are stronger signals than generic variable-name patterns.`,
-        impact: 'If the value is active, repository access or another connected account may be exposed to anyone who can read the commit history.',
-        recommendation: 'Verify the value without copying it into tickets or logs. If real, revoke/rotate it, remove it from active code, and audit repository history and access.',
-        confidence: label === 'Hardcoded credential' || label === 'Generic secret assignment' ? 'medium' : 'high',
+          'A value matching this pattern was found in repository text. The scanner cannot tell whether it is live, revoked, or a test fixture.',
+        explanation: `The line matches Arbor's ${pattern.label.toLowerCase()} signature. Exact token formats are stronger signals than generic variable-name patterns.`,
+        impact:
+          'If the value is active, repository access or another connected account may be exposed to anyone who can read the commit history.',
+        recommendation:
+          'Verify the value without copying it into tickets or logs. If real, revoke/rotate it, remove it from active code, and audit repository history and access.',
+        confidence,
         evidence: [`${relFile}:${line}`],
         file: relFile,
         line,
@@ -41,6 +129,26 @@ export function scanSecrets(text: string, relFile: string): Finding[] {
     }
   }
   return findings
+}
+
+/** Non-source text files worth scanning for credentials (source files are scanned inline). */
+const SECRET_SCAN_EXT = new Set([
+  // Config, infra and shell
+  '.json', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.properties', '.xml',
+  '.env', '.sh', '.bash', '.zsh', '.ps1', '.tf', '.tfvars', '.sql', '.txt',
+  // Source in languages this engine cannot AST-parse. A credential committed in Go or
+  // Python is exactly as exposed as one committed in TypeScript.
+  '.py', '.go', '.rs', '.rb', '.php', '.java', '.kt', '.kts', '.cs', '.swift',
+  '.c', '.h', '.cc', '.cpp', '.hpp', '.scala', '.ex', '.exs', '.dart', '.lua', '.pl',
+])
+const SECRET_SCAN_NAMES = new Set(['Dockerfile', 'Procfile', 'Makefile'])
+
+export function isSecretScannableFile(file: string): boolean {
+  const base = file.slice(file.lastIndexOf('/') + 1)
+  if (SECRET_SCAN_NAMES.has(base)) return true
+  if (base.startsWith('.env')) return true
+  const dot = base.lastIndexOf('.')
+  return dot > 0 && SECRET_SCAN_EXT.has(base.slice(dot).toLowerCase())
 }
 
 export const ENV_EXAMPLE_FILES = ['.env.example', '.env.sample', '.env.template'] as const
@@ -137,6 +245,34 @@ export function findCircularDeps(graph: ImportGraph): string[][] {
   return cycles.slice(0, 10)
 }
 
+/**
+ * Required by a framework or toolchain but never imported by application code, so an
+ * import-graph scan can only ever report them as unused. Reporting them trains users
+ * to ignore the whole check.
+ */
+const IMPLICIT_DEPS = new Set([
+  'react-dom', 'postcss', 'autoprefixer', 'typescript', 'vite', 'tailwindcss',
+  'prisma', '@prisma/client', 'eslint', 'prettier', 'jsdom', 'happy-dom',
+  'ts-node', 'tslib', 'core-js', 'regenerator-runtime', 'sharp',
+])
+
+/**
+ * Shorthand names tool configs use instead of the real package name: ESLint resolves
+ * `extends: "next"` to `eslint-config-next`, `plugins: ["react"]` to
+ * `eslint-plugin-react`, and Babel does the same for presets and plugins.
+ */
+function configShorthands(dependency: string): string[] {
+  const forms: string[] = []
+  const match = dependency.match(
+    /^(@[^/]+\/)?(?:eslint-(?:config|plugin)|babel-(?:preset|plugin)|stylelint-(?:config|plugin)|postcss-plugin|remark-preset)-(.+)$/
+  )
+  if (match) forms.push(`${match[1] ?? ''}${match[2]}`)
+  // `@scope/eslint-config` is referenced as just `@scope`.
+  const scoped = dependency.match(/^(@[^/]+)\/(?:eslint-config|stylelint-config)$/)
+  if (scoped) forms.push(scoped[1])
+  return forms
+}
+
 export function detectUnusedDeps(
   repoDir: string,
   importSpecifiers: string[],
@@ -190,7 +326,10 @@ export function detectUnusedDeps(
 
   // Config-only dependencies are referenced by name in root config files rather
   // than imported by application source (e.g. postcss plugins, Tailwind, ESLint).
-  const configFileRe = /^(?:\.(?:eslintrc|prettierrc|babelrc)|.*\.config\.(?:[cm]?[jt]s|json)|tsconfig.*\.json)$/
+  // The rc names carry an optional extension: `.eslintrc.json` is the common spelling
+  // and the previous pattern matched only the extensionless form, so it read nothing.
+  const configFileRe =
+    /^(?:\.(?:eslintrc|prettierrc|babelrc|stylelintrc)(?:\.(?:json|ya?ml|[cm]?js))?|.*\.config\.(?:[cm]?[jt]s|json)|tsconfig.*\.json)$/
   const configTokens = new Set<string>()
   try {
     for (const name of fs.readdirSync(repoDir)) {
@@ -198,7 +337,13 @@ export function detectUnusedDeps(
       const text = readTextFile(path.join(repoDir, name))
       if (!text) continue
       for (const match of text.matchAll(/@?[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)?/g)) {
-        configTokens.add(match[0])
+        const token = match[0]
+        configTokens.add(token)
+        // `"extends": "next/core-web-vitals"` references the package root `next`.
+        const root = token.startsWith('@')
+          ? token.split('/').slice(0, 2).join('/')
+          : token.split('/')[0]
+        configTokens.add(root)
       }
     }
   } catch {
@@ -208,14 +353,40 @@ export function detectUnusedDeps(
   return [...dependencies]
     .filter((dependency) => {
       if (dependency.startsWith('@types/')) return false
+      if (IMPLICIT_DEPS.has(dependency)) return false
       if (usedPackages.has(dependency) || scriptTokens.has(dependency) || configTokens.has(dependency)) {
         return false
       }
       if ((executableAliases[dependency] ?? []).some((name) => scriptTokens.has(name))) return false
+      // Config files reference these by shorthand, e.g. `eslint-config-next` as `next`.
+      if (configShorthands(dependency).some((form) => configTokens.has(form) || scriptTokens.has(form))) {
+        return false
+      }
       return true
     })
     .sort()
 }
+
+/**
+ * Exports the framework calls by convention. They are never statically imported, so
+ * without this allowlist every Next.js route and page reports its whole public
+ * contract as dead code.
+ */
+const FRAMEWORK_EXPORTS = new Set([
+  // Next.js route handlers and segment config
+  'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS',
+  'metadata', 'generateMetadata', 'viewport', 'generateViewport',
+  'dynamic', 'dynamicParams', 'revalidate', 'fetchCache', 'runtime',
+  'preferredRegion', 'maxDuration', 'generateStaticParams', 'alt', 'size', 'contentType',
+  'config', 'middleware', 'default',
+  // SvelteKit / Nuxt / Remix / Astro conventions
+  'load', 'actions', 'handle', 'prerender', 'ssr', 'csr', 'trailingSlash',
+  'loader', 'action', 'headers', 'links', 'meta', 'ErrorBoundary',
+  'getServerSideProps', 'getStaticProps', 'getStaticPaths',
+])
+
+/** Files whose exports are framework entry points rather than importable modules. */
+const FRAMEWORK_FILE_RE = /(?:^|\/)(?:page|layout|route|loading|error|not-found|template|default|middleware|instrumentation|sitemap|robots|opengraph-image|icon|apple-icon|\+page|\+layout|\+server)\.[cm]?[jt]sx?$/
 
 export function detectDeadExports(
   exportedByFile: Map<string, string[]>,
@@ -223,11 +394,14 @@ export function detectDeadExports(
 ): { file: string; name: string }[] {
   const dead: { file: string; name: string }[] = []
   for (const [file, names] of exportedByFile) {
+    // A framework entry point's exports are called by the framework, not imported.
+    if (FRAMEWORK_FILE_RE.test(file)) continue
     const used = new Set(importedNamesByTarget.get(file) ?? [])
     // Namespace/default-style wildcard imports keep every export reachable.
     if (used.has('*')) continue
     for (const name of names) {
-      if (name && name !== 'default' && !used.has(name)) dead.push({ file, name })
+      if (!name || name === 'default' || FRAMEWORK_EXPORTS.has(name)) continue
+      if (!used.has(name)) dead.push({ file, name })
     }
   }
   return dead.slice(0, 20)
@@ -242,7 +416,7 @@ export function accessibilityFindings(text: string, relFile: string): Finding[] 
     if (/\balt\s*=|aria-hidden\s*=\s*["']true["']|role\s*=\s*["'](?:presentation|none)["']/i.test(element)) continue
     const line = lineAt(match.index ?? 0)
     findings.push({
-      id: `a11y-img-alt-${line}`,
+      id: `a11y-img-alt-${relFile}-${line}`,
       ruleId: 'a11y-img-alt',
       category: 'accessibility',
       severity: 'warning',
@@ -270,7 +444,7 @@ export function accessibilityFindings(text: string, relFile: string): Finding[] 
       if (visibleText || /\b(?:aria-label|aria-labelledby|title)\s*=/.test(element)) continue
       const line = lineAt(match.index ?? 0)
       findings.push({
-        id: `a11y-button-name-${line}`,
+        id: `a11y-button-name-${relFile}-${line}`,
         ruleId: 'a11y-button-name',
         category: 'accessibility',
         severity: 'warning',

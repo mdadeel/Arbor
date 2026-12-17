@@ -36,6 +36,7 @@ describe('SummaryBar', () => {
           healthy: 6,
           warning: 3,
           error: 1,
+          unscanned: 0,
         }}
       />
     )

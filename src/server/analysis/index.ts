@@ -4,6 +4,7 @@ import {
   AnalysisLimitError,
   collectFiles,
   isAstSourceFile,
+  isForeignSourceFile,
   isSourceFile,
   readText,
 } from './walk'
@@ -17,6 +18,7 @@ import { enrichFinding } from './finding-guidance'
 import {
   ENV_EXAMPLE_FILES,
   scanSecrets,
+  isSecretScannableFile,
   accessibilityFindings,
   envCheck,
   findCircularDeps,
@@ -85,9 +87,11 @@ function dependencyFindings(metrics: {
   consoleLogs: number
 }): Finding[] {
   const findings: Finding[] = []
-  for (const cycle of metrics.circularDeps.slice(0, 5)) {
+  for (const [cycleIndex, cycle] of metrics.circularDeps.slice(0, 5).entries()) {
     findings.push({
-      id: 'circular-dep',
+      // Indexed: five cycles previously shared one id and collided as React keys.
+      id: `circular-dep-${cycleIndex}`,
+      ruleId: 'circular-dep',
       category: 'techDebt',
       severity: 'warning',
       title: 'Circular dependency',
@@ -151,17 +155,43 @@ const SEVERITY_RANK: Record<Finding['severity'], number> = {
   info: 2,
 }
 
-/** Apply the 50-finding cap after severity ordering so critical signals are never dropped. */
+const MAX_FINDINGS = 50
+
+/**
+ * Per-category ceilings. Without these a single prolific rule (a11y image alt text
+ * is the usual offender) consumes every warning slot and hides structural,
+ * environment and dependency findings entirely.
+ */
+const CATEGORY_BUDGET: Partial<Record<Finding['category'], number>> = {
+  accessibility: 10,
+  security: 25,
+  techDebt: 15,
+}
+
+/**
+ * Order by severity, then fill the report honoring per-category budgets, so critical
+ * signals are never dropped and no single rule can crowd out the rest.
+ */
 function finalizeFindings(findings: Finding[]): Finding[] {
-  return findings
+  const ordered = findings
     .map((finding, index) => ({ finding, index }))
     .sort(
       (a, b) =>
         (SEVERITY_RANK[a.finding.severity] ?? 3) - (SEVERITY_RANK[b.finding.severity] ?? 3) ||
         a.index - b.index
     )
-    .slice(0, 50)
-    .map(({ finding }) => enrichFinding(finding))
+    .map(({ finding }) => finding)
+
+  const usedByCategory = new Map<string, number>()
+  const kept: Finding[] = []
+  for (const finding of ordered) {
+    if (kept.length >= MAX_FINDINGS) break
+    const used = usedByCategory.get(finding.category) ?? 0
+    if (used >= (CATEGORY_BUDGET[finding.category] ?? MAX_FINDINGS)) continue
+    usedByCategory.set(finding.category, used + 1)
+    kept.push(finding)
+  }
+  return kept.map((finding) => enrichFinding(finding))
 }
 
 export function runAnalysis(
@@ -329,6 +359,18 @@ export function runAnalysis(
   const deadExports = detectDeadExports(exportedByFile, importedNamesByTarget)
   checkDeadline()
 
+  // Credentials leak through config, env, CI and infra files far more often than
+  // through application source, which is all the original scan covered.
+  for (const entry of inventory.files) {
+    checkDeadline()
+    if (isSourceFile(entry.path)) continue
+    if (!isSecretScannableFile(entry.relativePath)) continue
+    if (entry.sizeBytes > options.maxFileSizeBytes) continue
+    const text = readBoundedText(entry.path)
+    if (text == null) continue
+    secretFindings.push(...scanSecrets(text, entry.relativePath))
+  }
+
   const componentEntries = inventory.files.filter((entry) => matchesComponentDirectory(entry.relativePath))
   const componentDirectories = [...new Set(
     componentEntries.flatMap((entry) => entry.relativePath.split('/').filter((segment) => COMPONENT_DIRS.has(segment)))
@@ -353,8 +395,21 @@ export function runAnalysis(
   const designSystem = auditDesignSystem(repoDir, files, readBoundedText, componentSummary)
   checkDeadline()
   const secrets = secretFindings.filter((finding) => finding.severity === 'critical')
+  const weakSecrets = secretFindings.filter((finding) => finding.severity !== 'critical')
   const env = envCheck(repoDir, sourceEnvSet)
-  const readmeExists = fs.existsSync(path.join(repoDir, 'README.md')) || fs.existsSync(path.join(repoDir, 'readme.md'))
+  const readmePath = ['README.md', 'readme.md', 'README', 'README.mdx']
+    .map((name) => path.join(repoDir, name))
+    .find((candidate) => fs.existsSync(candidate))
+  const readmeExists = readmePath != null
+  // Presence alone says nothing: a one-line stub and a real guide both "have a README".
+  let readmeBytes = 0
+  if (readmePath) {
+    try {
+      readmeBytes = fs.statSync(readmePath).size
+    } catch {
+      readmeBytes = 0
+    }
+  }
   const commentRatio = commentLines / Math.max(1, structure.loc)
 
   const textAssetExtensions = new Set(['.css', '.scss', '.sass', '.less', '.html', '.md', '.mdx'])
@@ -370,10 +425,14 @@ export function runAnalysis(
   })
   const skippedLargeFiles = relevantTextEntries.filter((entry) => entry.sizeBytes > options.maxFileSizeBytes).length
   const unsupportedSourceFiles = sourceEntries.filter((entry) => !isAstSourceFile(entry.path)).length
+  // Source in languages the engine cannot parse at all (Go, Python, Rust, …). Without
+  // this the report looks complete for a repository none of whose code was read.
+  const foreignSourceEntries = inventory.files.filter((entry) => isForeignSourceFile(entry.path))
+  const foreignSourceFiles = foreignSourceEntries.length
   const parserLimitReached = astEntries.length > parseEntries.length
   const partial = Boolean(
     inventory.truncated || skippedLargeFiles || parserLimitReached || parseFailedFiles ||
-    unsupportedSourceFiles || unreadableSourceFiles
+    unsupportedSourceFiles || unreadableSourceFiles || foreignSourceFiles
   )
   const coverage = {
     filesIncluded: inventory.files.length,
@@ -383,6 +442,7 @@ export function runAnalysis(
     parseFailedFiles,
     skippedLargeFiles,
     unsupportedSourceFiles,
+    foreignSourceFiles,
     unreadableSourceFiles,
     truncated: inventory.truncated,
     partial,
@@ -398,8 +458,9 @@ export function runAnalysis(
   }
 
   const findings: Finding[] = [
-    ...secretFindings.slice(0, 5),
-    ...a11yFindings.slice(0, 50),
+    // Budgets are applied in finalizeFindings; no rule is truncated before ordering.
+    ...secretFindings,
+    ...a11yFindings,
     ...structureFindings(structure),
     ...dependencyFindings({ circularDeps, unusedDeps, deadExports, anyTypes, consoleLogs }),
     ...perfFindings({ reactFiles, clientFiles, imgTags, nextImage }),
@@ -420,12 +481,20 @@ export function runAnalysis(
     }
     if (parseFailedFiles) reasons.push(`${parseFailedFiles} source file(s) could not be parsed.`)
     if (unsupportedSourceFiles) reasons.push(`${unsupportedSourceFiles} Vue/Svelte source file(s) were counted but not AST-analyzed.`)
+    if (foreignSourceFiles) {
+      reasons.push(
+        `${foreignSourceFiles} source file(s) are in languages this engine cannot analyze (credential scanning still applied); structure, dependency and complexity findings do not cover them.`
+      )
+    }
     if (unreadableSourceFiles) reasons.push(`${unreadableSourceFiles} source file(s) could not be read as bounded UTF-8 text.`)
+    const nothingParsed = parsedFiles === 0 && foreignSourceFiles > 0
     findings.push({
       id: 'analysis-coverage',
       category: 'analysis',
-      severity: 'warning',
-      title: 'Partial analysis — review scan coverage',
+      severity: nothingParsed ? 'critical' : 'warning',
+      title: nothingParsed
+        ? 'No source code was analyzed — scores reflect repository layout only'
+        : 'Partial analysis — review scan coverage',
       detail: reasons.join(' '),
       count: skippedLargeFiles + parseFailedFiles + unreadableSourceFiles,
       evidence: [
@@ -482,6 +551,12 @@ export function runAnalysis(
     commentRatio: metrics.commentRatio,
     jsdocCount,
     secrets: secrets.length,
+    weakSecrets: weakSecrets.length,
+    readmeBytes,
+    analyzedFiles: parsedFiles,
+    reactFiles,
+    // Mean outgoing local imports per module: the coupling signal the graph already had.
+    avgFanOut: graphNodes.size > 0 ? edges.length / graphNodes.size : 0,
     missingEnvDocs: env.missingFromExample.length,
     hasEnvExample: env.hasExample,
     dsComponentFiles: designSystem.componentFiles,

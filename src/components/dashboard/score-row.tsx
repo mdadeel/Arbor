@@ -18,18 +18,34 @@ interface ScoreRowProps {
   className?: string
 }
 
+/** Why a dimension has no number, shown in place of a score. */
+const NOT_MEASURED_HINT: Partial<Record<keyof AuditScores, string>> = {
+  techDebt: 'No source files could be parsed, so there is nothing to measure.',
+  performance: 'No React components or image tags were found to measure.',
+  designSystem: 'No component directories were found, so this does not apply.',
+}
+
 const SCORE_CATEGORIES = [
-  { key: 'overall', label: 'Overall', hint: 'Weighted blend of the static category scores' },
+  { key: 'overall', label: 'Overall', hint: 'Weighted blend of the categories that could be measured' },
   { key: 'architecture', label: 'Architecture', hint: 'Entry points, folder shape, file size & import cycles' },
   { key: 'techDebt', label: 'Tech Debt', hint: 'Static cycles, type escapes, exports & dependency hints' },
-  { key: 'performance', label: 'Performance', hint: 'Client-component ratio and image source patterns; not a runtime trace' },
-  { key: 'documentation', label: 'Docs', hint: 'README presence, comments and JSDoc markers' },
-  { key: 'security', label: 'Security', hint: 'Secret-like patterns and environment documentation; not a full audit' },
+  { key: 'performance', label: 'Performance', hint: 'Client-component ratio and image source patterns only; not a runtime trace' },
+  { key: 'documentation', label: 'Docs', hint: 'README depth, comment ratio and JSDoc density' },
+  { key: 'security', label: 'Security', hint: 'Committed-credential scan, plus environment documentation; not a full audit' },
   { key: 'designSystem', label: 'Design System', hint: 'Detected tokens, component variants and hardcoded colors' },
 ] as const
 
-function getScoreTier(val: number | null | undefined): { label: string; dot: string; bar: string } {
-  if (val == null) return { label: 'Pending', dot: 'bg-muted-foreground', bar: 'bg-muted-foreground/30' }
+function getScoreTier(
+  val: number | null | undefined,
+  running = false
+): { label: string; dot: string; bar: string } {
+  if (val == null) {
+    return {
+      label: running ? 'Pending' : 'Not measured',
+      dot: 'bg-muted-foreground',
+      bar: 'bg-muted-foreground/30',
+    }
+  }
   if (val >= 85) return { label: 'Optimal', dot: 'bg-emerald-400', bar: 'bg-emerald-400' }
   if (val >= 70) return { label: 'Good', dot: 'bg-emerald-500/80', bar: 'bg-emerald-500/80' }
   if (val >= 50) return { label: 'Moderate', dot: 'bg-amber-400', bar: 'bg-amber-400' }
@@ -48,7 +64,8 @@ export function ScoreRow({ scores, running = false, className }: ScoreRowProps) 
         const isPrimary = key === 'overall'
         const value = scores[key as keyof AuditScores]
         const colors = getScoreColor(value)
-        const tier = getScoreTier(value)
+        const tier = getScoreTier(value, running)
+        const notMeasured = value == null && !running
 
         return (
           <div
@@ -62,7 +79,7 @@ export function ScoreRow({ scores, running = false, className }: ScoreRowProps) 
             <div>
               <div className="flex items-center justify-between gap-1 text-[11px] font-medium uppercase tracking-wider text-label-secondary">
                 <span className={cn(isPrimary ? 'font-semibold text-label-primary' : '')}>{label}</span>
-                {value != null && (
+                {(value != null || notMeasured) && (
                   <span
                     className={cn(
                       'inline-flex items-center gap-1 rounded-full border border-border/80 px-1.5 py-0.2 text-[9px] font-mono capitalize tracking-normal text-label-secondary',
@@ -76,7 +93,7 @@ export function ScoreRow({ scores, running = false, className }: ScoreRowProps) 
                 )}
               </div>
               <p className="mt-1 text-[10px] text-label-tertiary leading-tight line-clamp-1">
-                {hint}
+                {notMeasured ? (NOT_MEASURED_HINT[key as keyof AuditScores] ?? hint) : hint}
               </p>
             </div>
 
