@@ -17,6 +17,9 @@ export const env = createEnv({
     ANALYSIS_TIMEOUT_MS: z.coerce.number().int().positive().default(300000),
     APP_URL: z.string().default('https://arborgit.vercel.app'),
     CRON_SECRET: z.string().default(''),
+    // Optional. The Vercel Rollbar integration injects its own suffixed name, which
+    // src/lib/rollbar.ts discovers; set this explicitly when self-hosting.
+    ROLLBAR_SERVER_TOKEN: z.string().default(''),
   },
   client: {},
   experimental__runtimeEnv: {

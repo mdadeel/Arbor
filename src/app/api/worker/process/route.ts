@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { env } from '@/lib/env'
 import { isAuthorizedCronRequest } from '@/lib/cron-auth'
+import { reportError } from '@/lib/rollbar'
 import {
   classifyAnalysisError,
   pickNextQueuedAnalysis,
@@ -42,6 +43,7 @@ export async function GET(request: Request) {
     },
   }).catch((error) => {
     console.warn('[cron-worker] stale analysis cleanup failed:', error instanceof Error ? error.name : 'unknown')
+    reportError(error, { stage: 'stale-analysis-cleanup' })
   })
 
   const results: Array<{ status: string; analysisId: string }> = []
@@ -55,6 +57,16 @@ export async function GET(request: Request) {
     } catch (error) {
       const { code, message } = classifyAnalysisError(error)
       console.error(`[cron-worker] analysis ${analysis.id} failed (${code}): ${message}`)
+      // These were previously invisible outside the function log: a repository that
+      // never completes is the failure mode this worker actually has.
+      if (code === 'ANALYSIS_INTERNAL') {
+        reportError(error, {
+          stage: 'analysis',
+          analysisId: analysis.id,
+          projectId: analysis.projectId,
+          code,
+        })
+      }
       results.push({ status: 'failed', analysisId: analysis.id })
     }
   }
