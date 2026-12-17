@@ -7,10 +7,57 @@ export const IGNORED = new Set([
   '.git', 'node_modules', '.next', '.turbo', 'dist', 'build', 'out',
   '.cache', 'coverage', '.nuxt', '.output', '.svelte-kit', '.expo',
   '.vercel', '__pycache__', '.venv', 'venv', 'target',
+  'vendor', 'bower_components', '.pnpm-store', '.yarn', '.gradle', '.idea', '.vscode',
 ])
+
+/** Dot-directories are tooling state by convention, not reviewable source. `.github`
+ *  is the exception: CI configuration is part of the repository's real surface. */
+const DOT_DIR_ALLOWLIST = new Set(['.github'])
+
+function isIgnoredDirectory(name: string, extraIgnored: ReadonlySet<string>): boolean {
+  if (IGNORED.has(name) || extraIgnored.has(name)) return true
+  return name.startsWith('.') && !DOT_DIR_ALLOWLIST.has(name)
+}
+
+/**
+ * Plain file/directory names listed in the repository's root `.gitignore`.
+ *
+ * shortcut: only unanchored, glob-free entries are honored (`vendor/`, `case-study`);
+ * globs, negations, path-anchored rules and nested `.gitignore` files are skipped.
+ * Upgrade to a real matcher if users report ignored paths still being scanned.
+ */
+export function readGitignoreNames(rootDir: string): Set<string> {
+  const names = new Set<string>()
+  const text = readText(path.join(rootDir, '.gitignore'), 64 * 1024)
+  if (text == null) return names
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#') || line.startsWith('!')) continue
+    const name = line.replace(/\/+$/, '')
+    if (!name || name.includes('/') || /[*?\[\]]/.test(name)) continue
+    names.add(name)
+  }
+  return names
+}
 
 const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'])
 const AST_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'])
+
+/**
+ * Languages the stack detector recognizes but the Babel-based pipeline cannot parse.
+ * They are counted so a report can say what it did not analyze, instead of silently
+ * returning a clean result for a repository it never read.
+ */
+const FOREIGN_SOURCE_EXT = new Set([
+  '.py', '.go', '.rs', '.rb', '.php', '.java', '.kt', '.kts', '.cs', '.swift',
+  '.c', '.h', '.cc', '.cpp', '.hpp', '.m', '.mm', '.scala', '.ex', '.exs',
+  '.dart', '.lua', '.pl', '.r', '.jl', '.hs', '.clj', '.erl', '.zig',
+])
+
+/** A source file in a language this engine cannot AST-analyze. */
+export function isForeignSourceFile(file: string): boolean {
+  return FOREIGN_SOURCE_EXT.has(path.extname(file).toLowerCase())
+}
 
 export interface FileEntry {
   path: string
@@ -47,6 +94,7 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
   const maxRepoBytes = limits.maxRepoBytes ?? Number.POSITIVE_INFINITY
   const maxDepth = limits.maxDepth ?? 64
   const root = path.resolve(rootDir)
+  const gitignored = readGitignoreNames(root)
   const files: FileEntry[] = []
   const pending: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
   let repoBytes = 0
@@ -65,10 +113,11 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
 
     const childDirs: string[] = []
     for (const entry of entries) {
-      if (IGNORED.has(entry.name) || entry.isSymbolicLink()) continue
+      if (entry.isSymbolicLink()) continue
       const absolutePath = path.join(current.dir, entry.name)
 
       if (entry.isDirectory()) {
+        if (isIgnoredDirectory(entry.name, gitignored)) continue
         if (current.depth >= maxDepth) {
           truncated = true
         } else {
@@ -77,6 +126,7 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
         continue
       }
       if (!entry.isFile()) continue
+      if (IGNORED.has(entry.name) || gitignored.has(entry.name)) continue
 
       discoveredFilesAtLeast++
       if (files.length >= maxFiles) {

@@ -157,7 +157,8 @@ export function Button({ label }: { label: string }) {
 
     // 8. Findings Generation
     expect(report.findings.length).toBeGreaterThan(0)
-    expect(report.findings.some((f) => f.id === 'circular-dep')).toBe(true)
+    // `id` is now per-cycle unique; `ruleId` carries the stable rule identity.
+    expect(report.findings.some((f) => f.ruleId === 'circular-dep')).toBe(true)
     expect(report.findings.some((f) => f.id === 'unused-deps')).toBe(true)
     expect(report.findings.some((f) => f.id === 'env-docs')).toBe(true)
     expect(report.findings.every((finding) => Boolean(finding.explanation && finding.impact && finding.recommendation && finding.confidence))).toBe(true)

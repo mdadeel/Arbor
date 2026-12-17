@@ -36,6 +36,7 @@ export default async function ProjectsPage() {
     healthy: 0,
     warning: 0,
     error: 0,
+    unscanned: 0,
   }
 
   for (const project of projects) {
@@ -43,7 +44,8 @@ export default async function ProjectsPage() {
     const effectiveScore = scores?.overall
 
     if (effectiveScore === undefined || effectiveScore === null) {
-      counts.error++
+      // Unaudited is an unknown, not a failure — see summary-bar's SummaryCounts.
+      counts.unscanned++
     } else if (effectiveScore >= 80) {
       counts.healthy++
     } else if (effectiveScore >= 60) {

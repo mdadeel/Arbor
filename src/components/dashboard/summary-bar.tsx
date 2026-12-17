@@ -4,10 +4,11 @@ export interface SummaryCounts {
   total: number
   healthy: number
   warning: number
+  /** Scored below the warning threshold. Never-scanned projects are not counted here. */
   error: number
+  /** Added but never audited — an unknown, not a failure. */
+  unscanned: number
   avgScore?: number
-  failingBuilds?: number
-  openPRs?: number
 }
 
 interface SummaryBarProps {
@@ -81,25 +82,19 @@ export function SummaryBar({ counts, className }: SummaryBarProps) {
         <span className="text-label-secondary">Needs Attention</span>
       </div>
 
-      {counts.failingBuilds !== undefined && counts.failingBuilds > 0 && (
+      {counts.unscanned > 0 && (
         <>
           <span className="hidden h-3.5 w-px bg-border sm:inline-block" />
-          <div className="flex items-center gap-1.5 text-red-400 font-semibold">
-            <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-            <span>{counts.failingBuilds} Failing CI</span>
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-muted-foreground/50" />
+            <span className="font-mono text-sm font-semibold text-label-secondary">
+              {counts.unscanned}
+            </span>
+            <span className="text-label-secondary">Not scanned</span>
           </div>
         </>
       )}
 
-      {counts.openPRs !== undefined && counts.openPRs > 0 && (
-        <>
-          <span className="hidden h-3.5 w-px bg-border sm:inline-block" />
-          <div className="flex items-center gap-1.5 text-muted-foreground">
-            <span className="font-mono font-semibold text-foreground">{counts.openPRs}</span>
-            <span>Open PRs</span>
-          </div>
-        </>
-      )}
     </div>
   )
 }

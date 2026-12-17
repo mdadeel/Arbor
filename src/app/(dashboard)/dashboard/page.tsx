@@ -51,6 +51,7 @@ export default async function DashboardPage() {
     healthy: 0,
     warning: 0,
     error: 0,
+    unscanned: 0,
     avgScore: scored.length > 0 ? Math.round(scored.reduce((sum, s) => sum + s, 0) / scored.length) : undefined,
   }
 
@@ -81,7 +82,9 @@ export default async function DashboardPage() {
     }
 
     if (effectiveScore === undefined || effectiveScore === null) {
-      counts.error++
+      // An unaudited project is an unknown, not a failing one; counting it as an
+      // error made the red figure mean two unrelated things at once.
+      counts.unscanned++
       if (!scan.isDelayed && !scan.isFailed) {
         attentionItems.push({
           project,

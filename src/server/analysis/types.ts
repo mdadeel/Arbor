@@ -77,6 +77,8 @@ export interface AnalysisCoverage {
   parseFailedFiles: number
   skippedLargeFiles: number
   unsupportedSourceFiles: number
+  /** Source files in languages the engine cannot AST-parse (Go, Python, Rust, …). */
+  foreignSourceFiles: number
   unreadableSourceFiles: number
   truncated: boolean
   partial: boolean
