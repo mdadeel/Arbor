@@ -110,3 +110,10 @@ AGENTS.md
 !README.md
 !LICENSE
 superpowers
+
+# Added by `vercel link`
+.vercel
+.env*
+# Re-assert the template exemption: `.env*` above is a later rule and would
+# otherwise override the `!.env.example` negation earlier in this file.
+!.env.example
