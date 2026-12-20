@@ -5,6 +5,7 @@ import path from 'node:path'
 const hoisted = vi.hoisted(() => ({
   runAnalysis: vi.fn(),
   scanDependencyVulnerabilities: vi.fn(),
+  collectGitChurn: vi.fn(),
   cloneRepo: vi.fn(),
   resolveGitHubToken: vi.fn(),
   repoDirFor: vi.fn(),
@@ -43,6 +44,10 @@ vi.mock('./dependency-scan', () => ({
   OSV_TIMEOUT_MS: 10_000,
   scanDependencyVulnerabilities: hoisted.scanDependencyVulnerabilities,
 }))
+vi.mock('./git-churn', () => ({
+  GIT_CHURN_TIMEOUT_MS: 5_000,
+  collectGitChurn: hoisted.collectGitChurn,
+}))
 
 import { prisma } from '@/lib/prisma'
 import { processRepositoryAnalysis } from './analysis-runner'
@@ -50,7 +55,12 @@ import { processRepositoryAnalysis } from './analysis-runner'
 const report = {
   techStack: {},
   structure: { fileCount: 0 },
-  metrics: { files: 0, fileComplexities: [] },
+  metrics: {
+    files: 0,
+    fileComplexities: [
+      { file: 'src/hotspot.ts', loc: 200, cyclomaticComplexity: 20, functionCount: 4 },
+    ],
+  },
   importGraph: { nodes: [], edges: [] },
   designSystem: {},
   scores: {
@@ -87,6 +97,9 @@ beforeEach(() => {
   hoisted.resolveGitHubToken.mockResolvedValue({ token: 'gh-token' })
   hoisted.cloneRepo.mockResolvedValue({ sha: 'abc123' })
   hoisted.runAnalysis.mockReturnValue(report)
+  hoisted.collectGitChurn.mockResolvedValue([
+    { file: 'src/hotspot.ts', commits: 6, linesChanged: 120 },
+  ])
   hoisted.scanDependencyVulnerabilities.mockResolvedValue([
     {
       id: 'dependency-advisory-lodash-4.17.20',
@@ -139,17 +152,37 @@ describe('processRepositoryAnalysis dependency advisory merge', () => {
     const update = vi.mocked(prisma.analysis.update).mock.calls[0][0]
     const data = update.data as {
       status: string
-      findings: Array<{ id: string }>
+      findings: Array<{ id: string; ruleId?: string; explanation?: string }>
       findingsCount: number
       criticalFindingsCount: number
+      metrics: { hotspots?: Array<{ file: string; score: number }> }
     }
     expect(data.status).toBe('completed')
     expect(data.findings.map((finding) => finding.id)).toEqual([
       'secret-x',
       'dead-exports',
       'dependency-scan-unavailable',
+      'hotspot-churn-complexity',
     ])
-    expect(data.findingsCount).toBe(3)
+    const hotspot = data.findings[3]
+    expect(hotspot.ruleId).toBe('hotspot-churn-complexity')
+    expect(hotspot.explanation).toContain('cyclomatic complexity')
+    expect(data.findingsCount).toBe(4)
     expect(data.criticalFindingsCount).toBe(1)
+    expect(data.metrics.hotspots).toEqual([
+      {
+        file: 'src/hotspot.ts',
+        churn: 6,
+        linesChanged: 120,
+        cyclomaticComplexity: 20,
+        loc: 200,
+        score: 120,
+        tier: 'high',
+      },
+    ])
+    expect(hoisted.collectGitChurn).toHaveBeenCalledWith(
+      path.join(os.tmpdir(), 'arbor-runner-dependency-test'),
+      { timeoutMs: expect.any(Number) }
+    )
   })
 })

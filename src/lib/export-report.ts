@@ -62,6 +62,16 @@ export function generateMarkdownReport(
   const totalLoc = (metrics.totalLoc as number) ?? (metrics.linesOfCode as number) ?? 'N/A'
   const totalFiles = (metrics.totalFiles as number) ?? (metrics.fileCount as number) ?? 'N/A'
   const circularDeps = (metrics.circularDeps as string[][]) ?? []
+  const hotspots = Array.isArray(metrics.hotspots)
+    ? (metrics.hotspots as Array<{
+        file: string
+        churn: number
+        cyclomaticComplexity: number
+        loc?: number
+        score: number
+        tier?: string
+      }>)
+    : []
 
   const stack = analysis.techStack
 
@@ -140,6 +150,24 @@ export function generateMarkdownReport(
       md.push(`${i + 1}. \`${cycle.join(' → ')}\``)
     })
     md.push(``)
+  }
+
+  if (hotspots.length > 0) {
+    md.push(
+      `---`,
+      ``,
+      `## Churn × Complexity Hotspots`,
+      ``,
+      `Files that change often and have high AST cyclomatic complexity (based on up to 100 recent commits):`,
+      ``,
+      `| File | Recent commits | Complexity | LOC | Score | Risk |`,
+      `|---|---|---|---|---|---|`,
+      ...hotspots.map(
+        (hotspot) =>
+          `| \`${hotspot.file}\` | ${hotspot.churn} | ${hotspot.cyclomaticComplexity} | ${hotspot.loc ?? 'N/A'} | ${hotspot.score} | ${hotspot.tier ?? 'N/A'} |`
+      ),
+      ``
+    )
   }
 
   md.push(`---`, ``, `## Audit Findings & Action Items`, ``)

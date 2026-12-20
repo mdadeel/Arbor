@@ -30,6 +30,7 @@ const PREFIX_METHODS: Array<[string, string]> = [
   ['analysis-coverage', 'Scan budget accounting'],
   ['dependency-advisory', 'Manifest/lockfile parse'],
   ['dependency-scan-', 'Manifest/lockfile parse'],
+  ['hotspot-', 'Git history + AST complexity'],
   ['unused-deps', 'Manifest/lockfile parse'],
   ['dead-exports', 'AST export analysis'],
   ['any-types', 'AST inspection'],

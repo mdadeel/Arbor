@@ -90,6 +90,33 @@ describe('Report Export Utilities', () => {
     expect(md).toContain('Generated automatically by [Arbor]')
   })
 
+  it('renders a churn x complexity hotspot section when metrics include hotspots', () => {
+    const md = generateMarkdownReport(mockProject, {
+      ...mockAnalysis,
+      metrics: {
+        ...mockAnalysis.metrics,
+        hotspots: [
+          {
+            file: 'src/big.ts',
+            churn: 6,
+            linesChanged: 120,
+            cyclomaticComplexity: 20,
+            loc: 300,
+            score: 120,
+            tier: 'high',
+          },
+        ],
+      },
+    })
+
+    expect(md).toContain('## Churn × Complexity Hotspots')
+    expect(md).toContain('| `src/big.ts` | 6 | 20 | 300 | 120 | high |')
+  })
+
+  it('omits the hotspot section for reports without hotspots', () => {
+    expect(generateMarkdownReport(mockProject, mockAnalysis)).not.toContain('Churn × Complexity Hotspots')
+  })
+
   it('generates a valid JSON export with metadata and complete payload', () => {
     const jsonStr = generateJsonReport(mockProject, mockAnalysis)
     const parsed = JSON.parse(jsonStr)

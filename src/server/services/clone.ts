@@ -131,7 +131,8 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
     sha = await cloneAttempt(false)
   }
 
-  fs.rmSync(path.join(opts.destination, '.git'), { recursive: true, force: true })
+  // Keep `.git` for the worker's bounded churn lookup; the analysis runner
+  // deletes the whole destination directory in its `finally` cleanup.
   return { sha: sha.slice(0, 40), message: 'cloned' }
 }
 

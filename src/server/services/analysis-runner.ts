@@ -11,6 +11,9 @@ import { analysisOptionsFromEnv } from '@/server/analysis/options'
 import { cloneRepo, repoDirFor } from '@/server/services/clone'
 import { resolveGitHubToken } from '@/server/services/github'
 import { OSV_TIMEOUT_MS, scanDependencyVulnerabilities } from '@/server/services/dependency-scan'
+import { GIT_CHURN_TIMEOUT_MS, collectGitChurn } from '@/server/services/git-churn'
+import { enrichFinding } from '@/server/analysis/finding-guidance'
+import { buildHotspots, hotspotFinding } from '@/lib/hotspots'
 
 export type AnalysisErrorCode =
   | 'ANALYSIS_TIMEOUT'
@@ -158,11 +161,28 @@ export async function processRepositoryAnalysis(
         ? OSV_TIMEOUT_MS
         : Math.max(0, Math.min(OSV_TIMEOUT_MS, deadlineMs - Date.now() - 1_000))
     const dependencyFindings = await scanDependencyVulnerabilities(repoDir, { timeoutMs: dependencyBudgetMs })
-    const findings = filterSuppressedFindings([...report.findings, ...dependencyFindings], project.suppressions)
+    // Git history churn is read locally from the temporary clone (bounded and
+    // best-effort: git failures simply produce no hotspots).
+    const churnBudgetMs =
+      deadlineMs === undefined
+        ? GIT_CHURN_TIMEOUT_MS
+        : Math.max(0, Math.min(GIT_CHURN_TIMEOUT_MS, deadlineMs - Date.now() - 1_000))
+    const churn = await collectGitChurn(repoDir, { timeoutMs: churnBudgetMs })
+    const hotspots = buildHotspots({
+      churn,
+      complexities: report.metrics.fileComplexities ?? [],
+    })
+    const hotspotFindingValue = hotspotFinding(hotspots)
+    const hotspotFindings = hotspotFindingValue ? [enrichFinding(hotspotFindingValue)] : []
+    const findings = filterSuppressedFindings(
+      [...report.findings, ...dependencyFindings, ...hotspotFindings],
+      project.suppressions
+    )
     const scores = report.scores
     const persistedMetrics = {
       ...report.metrics,
       fileComplexities: (report.metrics.fileComplexities ?? []).slice(0, 50),
+      ...(hotspots.length > 0 ? { hotspots } : {}),
     }
     await onProgress?.(85)
 

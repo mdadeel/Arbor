@@ -7,6 +7,7 @@ Last updated: 2026-12-20
 ## Key Facts
 - Arbor analyzes GitHub repositories with Babel AST parsing and explicit static checks. The analysis engine is deterministic and never calls an AI model, so the same source and rules produce the same scores and findings.
 - During hosted analysis, Arbor checks installed npm package versions from `package-lock.json` / `npm-shrinkwrap.json` against OSV.dev advisories. Only package names and versions are sent to OSV.dev; dependency findings reflect the OSV.dev database at scan time and do not change scores.
+- Hosted analysis also reads up to 100 recent commits from the temporary clone locally to compute git churn × AST cyclomatic complexity hotspots (`hotspot-churn-complexity` finding and report metrics). No git history leaves the worker.
 - AI is an optional, user-triggered "bring your own key" advisor for OpenAI or Anthropic. When enabled by the user, it sends only finding metadata or report summaries (never source code or secret values) and its output never changes scores, findings, or exports.
 - Full source analysis covers JavaScript and TypeScript. Stack detection also recognizes Python and Go.
 - Reports contain derived results (scores, module relationships, findings with file paths and line numbers), not complete source files. Temporary working copies are deleted after processing.
@@ -16,7 +17,7 @@ Last updated: 2026-12-20
 ## Capabilities
 - **Architecture map**: import graph of analyzed modules with circular dependency detection and module detail.
 - **Health scores**: Architecture, Tech Debt, Performance, Documentation, Security, and Design System, each 0-100 with an overall score.
-- **Findings**: deterministic static checks with rule IDs, detection method labels, file/line evidence, and confidence labels. Checks include committed-secret patterns, undocumented environment variables, unused dependencies, dead exports, explicit `any` usage, console logs, accessibility, and hardcoded design colors. Hosted scans also report known-vulnerable locked npm packages from OSV.dev (rule `dependency-advisory`); an unreachable OSV.dev produces an analysis warning instead of failing the scan.
+- **Findings**: deterministic static checks with rule IDs, detection method labels, file/line evidence, and confidence labels. Checks include committed-secret patterns, undocumented environment variables, unused dependencies, dead exports, explicit `any` usage, console logs, accessibility, and hardcoded design colors. Hosted scans also report known-vulnerable locked npm packages from OSV.dev (rule `dependency-advisory`; an unreachable OSV.dev produces an analysis warning instead of failing the scan) and churn × complexity hotspots from recent git history (rule `hotspot-churn-complexity`).
 - **Trust controls**: glob-aware `.gitignore` matching, per-repo `.arbor.json` (ignore paths and disable rules), finding suppression with restore, and "changes since previous scan" reports.
 - **Optional AI advisor (BYOK)**: with an encrypted OpenAI or Anthropic API key saved in Settings, users can request advisory fix suggestions for a finding or a report action plan. Keys are write-only in the UI; requests are cached per report and rate-limited.
 - **Exports**: Markdown and JSON report downloads (owner only).
@@ -24,7 +25,7 @@ Last updated: 2026-12-20
 
 ## How It Works
 1. Sign in with GitHub and connect a repository.
-2. Arbor queues an analysis; the scheduled processor clones the repository into a temporary directory, runs the static analysis, checks npm lockfile packages against OSV.dev, stores the report, and deletes the working copy.
+2. Arbor queues an analysis; the scheduled processor clones the repository into a temporary directory, runs the static analysis, checks npm lockfile packages against OSV.dev, computes churn × complexity hotspots from recent local git history, stores the report, and deletes the working copy.
 3. Open the report to review Overview, Architecture, Findings, and History tabs, or download Markdown/JSON.
 
 ## FAQ

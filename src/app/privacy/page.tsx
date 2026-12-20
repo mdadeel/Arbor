@@ -28,6 +28,7 @@ const sections: LegalSection[] = [
       'Environment documentation status: variable names referenced by source code and whether they appear in your env example file. Arbor does not store environment variable values.',
       'Optional AI advisor settings: the provider, model, an encrypted API key you choose to save, and cached AI suggestions linked to your report. AI API keys are encrypted at rest with AES-256-GCM and are never shown again after saving.',
       'Dependency vulnerability lookups: package names and versions from your npm lockfile (`package-lock.json` or `npm-shrinkwrap.json`), sent to OSV.dev during hosted analysis to check for published advisories. No source code is sent for this lookup.',
+      'Churn hotspot metrics: per-file commit counts, changed-line counts, and complexity scores derived from up to 100 recent commits in the temporary clone. Git history is processed locally on the analysis server and deleted with the working copy; only derived hotspot scores are stored.',
     ],
   },
   {

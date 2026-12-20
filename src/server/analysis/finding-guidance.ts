@@ -120,6 +120,12 @@ const FINDING_GUIDANCE: Record<string, Partial<Guidance>> = {
     recommendation: 'Prune unused dependencies or split the repository to keep the lockfile under the scan limit.',
     confidence: 'high',
   },
+  'hotspot-churn-complexity': {
+    explanation: 'A file with high cyclomatic complexity was changed frequently in the available git history (up to 100 recent commits from the shallow clone). Hotspot score is commits × complexity.',
+    impact: 'Frequently changed complex files are more likely to accumulate regressions and become expensive to modify safely.',
+    recommendation: 'Add focused tests around the file, split large functions, and refactor incrementally before making further changes.',
+    confidence: 'medium',
+  },
 }
 
 export function enrichFinding(finding: Finding): Finding {

@@ -17,6 +17,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Health scores across architecture, tech debt, performance, documentation, security, and design system
 - Static findings with file/line evidence (secrets patterns, undocumented env vars, unused deps, dead exports, `any` usage, accessibility, etc.)
 - Dependency vulnerability findings from OSV.dev for installed npm packages in `package-lock.json` / `npm-shrinkwrap.json` (hosted worker; only package names and versions are sent, and lookup failures surface as an analysis warning)
+- Git churn × complexity hotspots from up to 100 recent commits in the temporary clone (overview card, markdown section, and `hotspot-churn-complexity` finding; read locally, no external service)
 - Trust controls: glob-aware `.gitignore`, per-repo `.arbor.json`, finding suppression with restore, and scan-to-scan diffs
 - Optional BYOK AI advisor (OpenAI/Anthropic) for per-finding suggestions and report action plans; keys are encrypted and write-only, only finding metadata/report summaries are sent, and AI never changes scores or findings
 - Markdown and JSON report export

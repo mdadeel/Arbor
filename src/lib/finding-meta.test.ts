@@ -20,6 +20,7 @@ describe('findingDetectionMethod', () => {
     ['env-docs', 'environment', 'Source scan + .env.example comparison'],
     ['dependency-advisory', 'security', 'Manifest/lockfile parse'],
     ['dependency-scan-unavailable', 'analysis', 'Manifest/lockfile parse'],
+    ['hotspot-churn-complexity', 'techDebt', 'Git history + AST complexity'],
     ['unused-deps', 'techDebt', 'Manifest/lockfile parse'],
     ['dead-exports', 'techDebt', 'AST export analysis'],
     ['circular-dependency', 'techDebt', 'Import graph analysis'],

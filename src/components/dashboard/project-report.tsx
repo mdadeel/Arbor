@@ -64,6 +64,8 @@ import { FindingItem, FindingData } from '@/components/dashboard/finding-item'
 import { SuppressedFindings, type SuppressionRow } from '@/components/dashboard/suppressed-findings'
 import { AnalysisDiffCard } from '@/components/dashboard/analysis-diff-card'
 import { ActionPlanCard } from '@/components/dashboard/action-plan-card'
+import { HotspotCard } from '@/components/dashboard/hotspot-card'
+import type { HotspotEntry } from '@/server/analysis/types'
 import { findingRuleId } from '@/lib/finding-meta'
 import type { AiActionPlan, FindingSuggestion } from '@/lib/ai-schemas'
 import { buildRecommendedActions } from '@/lib/recommended-actions'
@@ -313,6 +315,10 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
     repoBytes?: number
   } | undefined
   const structure = activeReport?.structure ?? null
+  const hotspots = useMemo(
+    () => (Array.isArray(metrics?.hotspots) ? (metrics.hotspots as HotspotEntry[]) : []),
+    [metrics?.hotspots]
+  )
   const findings = useMemo(() => (Array.isArray(activeReport?.findings) ? (activeReport.findings as FindingData[]) : []), [activeReport?.findings])
 
   // Finding filter state
@@ -741,6 +747,8 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
               </Card>
 
               <AnalysisDiffCard diff={diffQuery.data ?? null} />
+
+              <HotspotCard hotspots={hotspots} />
 
               {/* Executive Architecture Health Snapshot */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

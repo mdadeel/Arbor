@@ -95,6 +95,18 @@ export interface FileComplexityEntry {
   functionCount: number
 }
 
+export interface HotspotEntry {
+  file: string
+  /** Commits touching the file in the analyzed history window. */
+  churn: number
+  linesChanged: number
+  cyclomaticComplexity: number
+  loc: number
+  /** churn × cyclomaticComplexity. */
+  score: number
+  tier: 'high' | 'medium' | 'low'
+}
+
 export interface AnalysisMetrics {
   files: number
   loc: number
@@ -117,6 +129,7 @@ export interface AnalysisMetrics {
   commentRatio: number
   sourceEnvVars: string[]
   fileComplexities?: FileComplexityEntry[]
+  hotspots?: HotspotEntry[]
 }
 
 export interface DesignSystemAudit {
