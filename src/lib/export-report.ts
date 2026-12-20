@@ -59,8 +59,8 @@ export function generateMarkdownReport(
   const infoFindings = findings.filter((f) => f.severity === 'info')
 
   const metrics = analysis.metrics ?? {}
-  const totalLoc = (metrics.totalLoc as number) ?? (metrics.linesOfCode as number) ?? 'N/A'
-  const totalFiles = (metrics.totalFiles as number) ?? (metrics.fileCount as number) ?? 'N/A'
+  const totalLoc = (metrics.totalLoc as number) ?? (metrics.linesOfCode as number) ?? (metrics.loc as number) ?? 'N/A'
+  const totalFiles = (metrics.totalFiles as number) ?? (metrics.fileCount as number) ?? (metrics.files as number) ?? 'N/A'
   const circularDeps = (metrics.circularDeps as string[][]) ?? []
   const hotspots = Array.isArray(metrics.hotspots)
     ? (metrics.hotspots as Array<{

@@ -24,6 +24,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Optional public SVG score badge at `GET /api/badge/[projectId]` (exposes only the latest completed overall score, or `n/a`; copy the Markdown snippet from the export menu)
 - Pull request checks: signature-verified GitHub webhook (`POST /api/github/webhook`) analyzes PR head commits and posts an `arbor/code-health` commit status (fails on critical findings); one-click repository webhook setup from the report Automation card
 - Scheduled re-scans: daily or weekly schedule per project, dispatched by the existing `/api/worker/process` cron worker when due
+- Local CLI (`npm run arbor -- [path]`) over the pure engine (no DB, network, OSV.dev, or AI) and a composite GitHub Action (`action.yml`) that uploads SARIF and can fail on critical or warning findings
 - Database-backed analysis queue processed by `GET /api/worker/process`
 
 ## Local Setup
@@ -51,7 +52,29 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - `npm run lint` — ESLint (zero warnings)
 - `npm run test` — Vitest unit tests
 - `npm run analyze:local -- <dir>` - run the pure analysis engine against a local directory without a database or OSV.dev lookup
+- `npm run arbor -- [analyze] [path] [options]` - local CLI: `--format pretty|json|sarif|markdown`, `--out <file>`, `--fail-on none|warning|critical` (exit 1 on threshold breach, 2 on usage error)
 - `npm run build` — Prisma generate + Next.js production build
+
+## Local CLI and GitHub Action
+
+```bash
+npm run arbor -- . --format sarif --out arbor.sarif --fail-on critical
+```
+
+The CLI runs the same deterministic engine as hosted scans against a local directory. It never calls the network, database, OSV.dev, or AI, so dependency advisories and git hotspots are not computed locally.
+
+Use the composite action in any repository:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: <owner>/arbor@main
+  with:
+    path: '.'
+    fail-on: critical      # none | warning | critical
+    upload-sarif: 'true'   # requires security-events: write permission
+```
+
+The action writes a SARIF report, uploads it with `github/codeql-action/upload-sarif` (upload runs before the threshold check), and exposes `sarif-file` and `exit-code` outputs.
 
 ## Deployment
 

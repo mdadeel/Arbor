@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint . --ext .js,.jsx,.mjs,.ts,.tsx --max-warnings 0",
     "analyze:local": "tsx scripts/analyze-dir.ts",
+    "arbor": "tsx scripts/arbor.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
