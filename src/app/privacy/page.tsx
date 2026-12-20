@@ -29,6 +29,7 @@ const sections: LegalSection[] = [
       'Optional AI advisor settings: the provider, model, an encrypted API key you choose to save, and cached AI suggestions linked to your report. AI API keys are encrypted at rest with AES-256-GCM and are never shown again after saving.',
       'Dependency vulnerability lookups: package names and versions from your npm lockfile (`package-lock.json` or `npm-shrinkwrap.json`), sent to OSV.dev during hosted analysis to check for published advisories. No source code is sent for this lookup.',
       'Churn hotspot metrics: per-file commit counts, changed-line counts, and complexity scores derived from up to 100 recent commits in the temporary clone. Git history is processed locally on the analysis server and deleted with the working copy; only derived hotspot scores are stored.',
+      'Optional public score badge: if you embed the badge snippet, the latest completed overall score for that project (or an n/a badge) is publicly readable at `/api/badge/<projectId>`. No findings, file paths, or other report contents are exposed.',
     ],
   },
   {
@@ -49,7 +50,7 @@ const sections: LegalSection[] = [
     id: 'sharing',
     heading: 'Who we share information with',
     paragraphs: [
-      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. During hosted analysis, locked npm package names and versions are sent to OSV.dev (operated by Google) to look up published vulnerability advisories. If you enable the optional AI advisor, finding metadata or report summaries are sent to the AI provider you select (OpenAI or Anthropic) under your own API key. We may also disclose information when required by law.',
+      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. During hosted analysis, locked npm package names and versions are sent to OSV.dev (operated by Google) to look up published vulnerability advisories. If you enable the optional AI advisor, finding metadata or report summaries are sent to the AI provider you select (OpenAI or Anthropic) under your own API key. If you use the optional score badge, the latest overall score for that project is publicly served at the badge URL. We may also disclose information when required by law.',
     ],
   },
   {

@@ -12,7 +12,7 @@ Last updated: 2026-12-20
 - Full source analysis covers JavaScript and TypeScript. Stack detection also recognizes Python and Go.
 - Reports contain derived results (scores, module relationships, findings with file paths and line numbers), not complete source files. Temporary working copies are deleted after processing.
 - GitHub OAuth requests `read:user`, `user:email`, and `repo` scopes.
-- Projects and reports are private to the GitHub account that connected them. There are no public report links or public badges.
+- Projects and reports are private to the GitHub account that connected them. There are no public report links. An optional public SVG score badge at `GET /api/badge/<projectId>` exposes only the latest completed overall score (or `n/a`); anyone with the project ID can read that score.
 
 ## Capabilities
 - **Architecture map**: import graph of analyzed modules with circular dependency detection and module detail.
@@ -20,18 +20,20 @@ Last updated: 2026-12-20
 - **Findings**: deterministic static checks with rule IDs, detection method labels, file/line evidence, and confidence labels. Checks include committed-secret patterns, undocumented environment variables, unused dependencies, dead exports, explicit `any` usage, console logs, accessibility, and hardcoded design colors. Hosted scans also report known-vulnerable locked npm packages from OSV.dev (rule `dependency-advisory`; an unreachable OSV.dev produces an analysis warning instead of failing the scan) and churn × complexity hotspots from recent git history (rule `hotspot-churn-complexity`).
 - **Trust controls**: glob-aware `.gitignore` matching, per-repo `.arbor.json` (ignore paths and disable rules), finding suppression with restore, and "changes since previous scan" reports.
 - **Optional AI advisor (BYOK)**: with an encrypted OpenAI or Anthropic API key saved in Settings, users can request advisory fix suggestions for a finding or a report action plan. Keys are write-only in the UI; requests are cached per report and rate-limited.
-- **Exports**: Markdown and JSON report downloads (owner only).
+- **Exports**: Markdown, JSON, and SARIF 2.1.0 report downloads (owner only; SARIF references findings by rule ID/level/location/fingerprint for code-scanning tools), plus a copyable Markdown snippet for the public SVG score badge (`/api/badge/<projectId>`).
 - **Async processing**: queues are stored in PostgreSQL and processed by `GET /api/worker/process` with a `CRON_SECRET` bearer token.
 
 ## How It Works
 1. Sign in with GitHub and connect a repository.
 2. Arbor queues an analysis; the scheduled processor clones the repository into a temporary directory, runs the static analysis, checks npm lockfile packages against OSV.dev, computes churn × complexity hotspots from recent local git history, stores the report, and deletes the working copy.
-3. Open the report to review Overview, Architecture, Findings, and History tabs, or download Markdown/JSON.
+3. Open the report to review Overview, Architecture, Findings, and History tabs, or download Markdown/JSON/SARIF and copy a score badge snippet.
 
 ## FAQ
 - **Does Arbor store or train on my repository code?** No. Temporary clones are deleted after each run, and saved reports contain derived results rather than complete source files. AI suggestions are optional and send only finding metadata or report summaries to the provider you configure.
 - **How are scores calculated?** Deterministic heuristics over parsed structure, dependencies, documentation, security patterns, and design-system usage. Design-system weight is omitted for projects without UI components.
+- **Is there a public score badge?** Yes, optionally: `GET /api/badge/<projectId>` returns a small SVG showing the latest completed overall score (green 80+, amber 60+, red below 60, or `n/a` when no completed analysis exists). It does not require sign-in and exposes no report contents, but anyone with the project ID can read the score.
 - **Where do dependency vulnerability findings come from?** During hosted analysis Arbor sends only locked npm package names and versions to OSV.dev and groups matching advisories per package. Advisory data can change over time, so rerun the scan after updating dependencies. The local CLI engine does not perform this lookup.
+- **How do I get findings into GitHub code scanning?** Download the SARIF report from a completed analysis (Export Report -> SARIF Report) and upload it with `github/codeql-action/upload-sarif`. Results carry rule IDs, severity levels, file/line locations, and stable finding fingerprints.
 - **Are results guaranteed?** No. Reports cover only the checks Arbor implements and are a starting point for review, not proof of absence or presence of defects.
 - **What are the usage limits?** 10 analyses per hour per account.
 

@@ -38,6 +38,7 @@ import {
   generateJsonReport,
   downloadFile,
 } from '@/lib/export-report'
+import { generateSarifReport } from '@/lib/sarif'
 import {
   Card,
   CardContent,
@@ -265,6 +266,7 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
   }, [activeReportId])
 
   const [copied, setCopied] = useState(false)
+  const [badgeCopied, setBadgeCopied] = useState(false)
 
   const handleExportMarkdown = () => {
     if (!activeReport) return
@@ -280,12 +282,26 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
     downloadFile(filename, json, 'application/json')
   }
 
+  const handleExportSarif = () => {
+    if (!activeReport) return
+    const sarif = generateSarifReport(project, activeReport)
+    const filename = `${project.slug}-analysis-${new Date(activeReport.createdAt).toISOString().slice(0, 10)}.sarif`
+    downloadFile(filename, sarif, 'application/sarif+json')
+  }
+
   const handleCopyMarkdown = async () => {
     if (!activeReport) return
     const md = generateMarkdownReport(project, activeReport)
     await navigator.clipboard.writeText(md)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
+  }
+
+  const handleCopyBadge = async () => {
+    const badge = `![Arbor score](${window.location.origin}/api/badge/${project.id})`
+    await navigator.clipboard.writeText(badge)
+    setBadgeCopied(true)
+    setTimeout(() => setBadgeCopied(false), 2000)
   }
 
   const scores: AuditScores = activeReport
@@ -458,6 +474,13 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                     <span className="text-[10px] text-muted-foreground">Complete AST audit data</span>
                   </div>
                 </DropdownMenuItem>
+                <DropdownMenuItem onClick={handleExportSarif} className="gap-2.5 text-xs cursor-pointer py-2">
+                  <ShieldCheck className="h-4 w-4 text-primary shrink-0" />
+                  <div className="flex flex-col">
+                    <span className="font-medium">SARIF Report (.sarif)</span>
+                    <span className="text-[10px] text-muted-foreground">For GitHub code scanning</span>
+                  </div>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleCopyMarkdown} className="gap-2.5 text-xs cursor-pointer py-1.5">
                   {copied ? (
@@ -466,6 +489,14 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                     <Copy className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                   )}
                   <span className="font-medium">{copied ? 'Copied to Clipboard!' : 'Copy Markdown'}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={handleCopyBadge} className="gap-2.5 text-xs cursor-pointer py-1.5">
+                  {badgeCopied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                  )}
+                  <span className="font-medium">{badgeCopied ? 'Badge Copied!' : 'Copy Score Badge'}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

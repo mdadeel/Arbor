@@ -20,7 +20,8 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Git churn × complexity hotspots from up to 100 recent commits in the temporary clone (overview card, markdown section, and `hotspot-churn-complexity` finding; read locally, no external service)
 - Trust controls: glob-aware `.gitignore`, per-repo `.arbor.json`, finding suppression with restore, and scan-to-scan diffs
 - Optional BYOK AI advisor (OpenAI/Anthropic) for per-finding suggestions and report action plans; keys are encrypted and write-only, only finding metadata/report summaries are sent, and AI never changes scores or findings
-- Markdown and JSON report export
+- Markdown, JSON, and SARIF 2.1.0 report export (SARIF for GitHub code scanning)
+- Optional public SVG score badge at `GET /api/badge/[projectId]` (exposes only the latest completed overall score, or `n/a`; copy the Markdown snippet from the export menu)
 - Database-backed analysis queue processed by `GET /api/worker/process`
 
 ## Local Setup
@@ -40,7 +41,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
    curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/worker/process
    ```
 
-   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron.
+   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score).
 
 ## Scripts
 
