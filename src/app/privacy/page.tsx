@@ -27,6 +27,7 @@ const sections: LegalSection[] = [
       'Analysis results: scores, module structure, import relationships, and findings with file paths and line numbers.',
       'Environment documentation status: variable names referenced by source code and whether they appear in your env example file. Arbor does not store environment variable values.',
       'Optional AI advisor settings: the provider, model, an encrypted API key you choose to save, and cached AI suggestions linked to your report. AI API keys are encrypted at rest with AES-256-GCM and are never shown again after saving.',
+      'Dependency vulnerability lookups: package names and versions from your npm lockfile (`package-lock.json` or `npm-shrinkwrap.json`), sent to OSV.dev during hosted analysis to check for published advisories. No source code is sent for this lookup.',
     ],
   },
   {
@@ -47,7 +48,7 @@ const sections: LegalSection[] = [
     id: 'sharing',
     heading: 'Who we share information with',
     paragraphs: [
-      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. If you enable the optional AI advisor, finding metadata or report summaries are sent to the AI provider you select (OpenAI or Anthropic) under your own API key. We may also disclose information when required by law.',
+      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. During hosted analysis, locked npm package names and versions are sent to OSV.dev (operated by Google) to look up published vulnerability advisories. If you enable the optional AI advisor, finding metadata or report summaries are sent to the AI provider you select (OpenAI or Anthropic) under your own API key. We may also disclose information when required by law.',
     ],
   },
   {

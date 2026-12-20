@@ -16,6 +16,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Architecture map (module import graph with circular dependency detection)
 - Health scores across architecture, tech debt, performance, documentation, security, and design system
 - Static findings with file/line evidence (secrets patterns, undocumented env vars, unused deps, dead exports, `any` usage, accessibility, etc.)
+- Dependency vulnerability findings from OSV.dev for installed npm packages in `package-lock.json` / `npm-shrinkwrap.json` (hosted worker; only package names and versions are sent, and lookup failures surface as an analysis warning)
 - Trust controls: glob-aware `.gitignore`, per-repo `.arbor.json`, finding suppression with restore, and scan-to-scan diffs
 - Optional BYOK AI advisor (OpenAI/Anthropic) for per-finding suggestions and report action plans; keys are encrypted and write-only, only finding metadata/report summaries are sent, and AI never changes scores or findings
 - Markdown and JSON report export
@@ -45,7 +46,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run lint` — ESLint (zero warnings)
 - `npm run test` — Vitest unit tests
-- `npm run analyze:local -- <dir>` — run the analysis engine against a local directory without a database
+- `npm run analyze:local -- <dir>` - run the pure analysis engine against a local directory without a database or OSV.dev lookup
 - `npm run build` — Prisma generate + Next.js production build
 
 ## Deployment

@@ -102,6 +102,24 @@ const FINDING_GUIDANCE: Record<string, Partial<Guidance>> = {
     recommendation: 'Use the reported limits to decide whether to split the repository or safely increase a configured budget.',
     confidence: 'high',
   },
+  'dependency-advisory': {
+    explanation: 'The installed version in the lockfile matched an advisory published in OSV.dev at scan time. Advisory data changes over time and the match does not prove the vulnerable code path is reachable.',
+    impact: 'A published vulnerability in a dependency can affect your application if the affected functionality is used and exposed.',
+    recommendation: 'Review the advisory, upgrade to a fixed release where available, and rerun the scan.',
+    confidence: 'high',
+  },
+  'dependency-scan-unavailable': {
+    explanation: 'Arbor could not complete the OSV.dev advisory lookup (network error, timeout, or non-success response). The rest of the analysis is unaffected.',
+    impact: 'Dependency vulnerabilities were not checked in this report, so the absence of dependency findings is not evidence that dependencies are clean.',
+    recommendation: 'Retry the analysis later; if the problem persists, check outbound access to api.osv.dev from the worker.',
+    confidence: 'high',
+  },
+  'dependency-scan-truncated': {
+    explanation: 'The lockfile contained more distinct packages than the per-scan dependency limit, so only the first entries were checked against OSV.dev.',
+    impact: 'Packages beyond the cap were not checked for known vulnerabilities.',
+    recommendation: 'Prune unused dependencies or split the repository to keep the lockfile under the scan limit.',
+    confidence: 'high',
+  },
 }
 
 export function enrichFinding(finding: Finding): Finding {

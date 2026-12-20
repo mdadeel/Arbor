@@ -10,6 +10,7 @@ import { AnalysisLimitError } from '@/server/analysis/walk'
 import { analysisOptionsFromEnv } from '@/server/analysis/options'
 import { cloneRepo, repoDirFor } from '@/server/services/clone'
 import { resolveGitHubToken } from '@/server/services/github'
+import { OSV_TIMEOUT_MS, scanDependencyVulnerabilities } from '@/server/services/dependency-scan'
 
 export type AnalysisErrorCode =
   | 'ANALYSIS_TIMEOUT'
@@ -150,7 +151,14 @@ export async function processRepositoryAnalysis(
       throw new AnalysisLimitError('Analysis timed out while the repository was being cloned.', 'ANALYSIS_TIMEOUT')
     }
     const report = runAnalysis(repoDir, analysisOptionsFromEnv(budgetMs))
-    const findings = filterSuppressedFindings(report.findings, project.suppressions)
+    // Advisory lookup runs outside the pure engine and is bounded by the remaining
+    // worker budget so a slow/unreachable OSV.dev never fails or stalls a scan.
+    const dependencyBudgetMs =
+      deadlineMs === undefined
+        ? OSV_TIMEOUT_MS
+        : Math.max(0, Math.min(OSV_TIMEOUT_MS, deadlineMs - Date.now() - 1_000))
+    const dependencyFindings = await scanDependencyVulnerabilities(repoDir, { timeoutMs: dependencyBudgetMs })
+    const findings = filterSuppressedFindings([...report.findings, ...dependencyFindings], project.suppressions)
     const scores = report.scores
     const persistedMetrics = {
       ...report.metrics,
