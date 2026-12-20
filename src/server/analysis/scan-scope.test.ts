@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as os from 'node:os'
-import { collectFiles, readGitignoreNames } from './walk'
+import { collectFiles } from './walk'
 import { scanSecrets, detectDeadExports, detectUnusedDeps, isSecretScannableFile } from './checks'
 
 describe('scan scope', () => {
@@ -15,36 +15,43 @@ describe('scan scope', () => {
     fs.mkdirSync(path.join(dir, '.github', 'workflows'), { recursive: true })
     fs.mkdirSync(path.join(dir, 'case-study'), { recursive: true })
     fs.mkdirSync(path.join(dir, 'vendor'), { recursive: true })
+    fs.mkdirSync(path.join(dir, 'docs'), { recursive: true })
+    fs.mkdirSync(path.join(dir, 'nested'), { recursive: true })
+    fs.mkdirSync(path.join(dir, 'generated'), { recursive: true })
 
-    fs.writeFileSync(path.join(dir, '.gitignore'), '# comment\ncase-study/\n.agents\n/docs/*\n*.log\n!keep.me\n')
+    fs.writeFileSync(path.join(dir, '.gitignore'), '# comment\ncase-study/\n.agents\n/docs/*\n*.log\n!keep.log\n')
     fs.writeFileSync(path.join(dir, 'src', 'app.ts'), 'export const a = 1\n')
     fs.writeFileSync(path.join(dir, '.agents', 'skills', 'tool.ts'), 'export const vendored = 1\n')
     fs.writeFileSync(path.join(dir, 'case-study', 'notes.ts'), 'export const notes = 1\n')
     fs.writeFileSync(path.join(dir, 'vendor', 'lib.ts'), 'export const vendorLib = 1\n')
     fs.writeFileSync(path.join(dir, '.github', 'workflows', 'ci.yml'), 'name: ci\n')
     fs.writeFileSync(path.join(dir, '.eslintrc.json'), '{"extends":"next/core-web-vitals"}')
+    fs.writeFileSync(path.join(dir, 'docs', 'guide.md'), '# docs\n')
+    fs.writeFileSync(path.join(dir, 'debug.log'), 'debug\n')
+    fs.writeFileSync(path.join(dir, 'keep.log'), 'keep\n')
+    fs.writeFileSync(path.join(dir, 'nested', 'debug.log'), 'debug\n')
+    fs.writeFileSync(path.join(dir, 'generated', 'schema.ts'), 'export const generated = 1\n')
   })
 
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
 
-  it('parses only unanchored, glob-free .gitignore entries', () => {
-    const names = readGitignoreNames(dir)
-    expect(names.has('case-study')).toBe(true)
-    expect(names.has('.agents')).toBe(true)
-    // Globs, anchored paths and negations are out of scope for the shortcut parser.
-    expect(names.has('/docs/*')).toBe(false)
-    expect(names.has('*.log')).toBe(false)
-    expect(names.has('keep.me')).toBe(false)
-  })
-
-  it('excludes dot-dirs, vendor and gitignored dirs but keeps .github and dot-files', () => {
+  it('honors globs, anchored paths, directory-only rules and negations', () => {
     const rel = collectFiles(dir).files.map((f) => f.relativePath)
     expect(rel).toContain('src/app.ts')
     expect(rel).toContain('.github/workflows/ci.yml')
     expect(rel).toContain('.eslintrc.json')
+    expect(rel).toContain('keep.log')
     expect(rel).not.toContain('.agents/skills/tool.ts')
     expect(rel).not.toContain('case-study/notes.ts')
     expect(rel).not.toContain('vendor/lib.ts')
+    expect(rel).not.toContain('docs/guide.md')
+    expect(rel).not.toContain('debug.log')
+    expect(rel).not.toContain('nested/debug.log')
+  })
+
+  it('applies config ignore patterns passed by the caller', () => {
+    const rel = collectFiles(dir, { ignore: ['generated/**'] }).files.map((f) => f.relativePath)
+    expect(rel).not.toContain('generated/schema.ts')
   })
 })
 

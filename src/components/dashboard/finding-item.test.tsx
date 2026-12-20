@@ -1,6 +1,6 @@
 import React from 'react'
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { FindingItem, type FindingData } from './finding-item'
 
 afterEach(() => {
@@ -37,5 +37,33 @@ describe('FindingItem metadata', () => {
 
     expect(screen.getByText('mystery-1')).toBeDefined()
     expect(screen.getByText('Static heuristics')).toBeDefined()
+  })
+})
+
+describe('FindingItem suppression', () => {
+  it('offers to suppress the rule for the finding file', () => {
+    const onSuppress = vi.fn()
+    render(<FindingItem finding={finding} onSuppress={onSuppress} />)
+
+    fireEvent.click(screen.getByText('Suppress in file'))
+    expect(onSuppress).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to suppress the rule project-wide for findings without a file', () => {
+    const onSuppress = vi.fn()
+    render(
+      <FindingItem
+        finding={{ ...finding, file: undefined, id: 'dead-exports' }}
+        onSuppress={onSuppress}
+      />
+    )
+
+    fireEvent.click(screen.getByText('Suppress rule'))
+    expect(onSuppress).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not render a suppress button when no handler is provided', () => {
+    render(<FindingItem finding={finding} />)
+    expect(screen.queryByText('Suppress in file')).toBeNull()
   })
 })

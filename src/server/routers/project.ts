@@ -12,6 +12,12 @@ import {
   slugify,
 } from '@/server/services/project'
 import { requireAccessibleProject } from '@/server/services/project-access'
+import {
+  listSuppressions,
+  suppressFinding,
+  unsuppressFinding,
+} from '@/server/services/suppressions'
+import { filterStoredFindings } from '@/lib/finding-suppression'
 
 const RUNNING_STATUSES = ['queued', 'cloning', 'analyzing'] as const
 
@@ -148,6 +154,28 @@ export const projectRouter = router({
       }
     }),
 
+  suppressions: protectedProcedure
+    .input(z.object({ slug: z.string() }))
+    .query(({ ctx, input }) => listSuppressions(ctx.session.user.id, input.slug)),
+
+  suppressFinding: protectedProcedure
+    .input(
+      z.object({
+        slug: z.string(),
+        ruleId: z.string().min(1).max(160),
+        file: z.string().min(1).max(500).optional(),
+        reason: z.string().max(300).optional(),
+      })
+    )
+    .mutation(({ ctx, input }) => {
+      const { slug, ...data } = input
+      return suppressFinding(ctx.session.user.id, slug, data)
+    }),
+
+  unsuppressFinding: protectedProcedure
+    .input(z.object({ slug: z.string(), id: z.string().min(1) }))
+    .mutation(({ ctx, input }) => unsuppressFinding(ctx.session.user.id, input.slug, input.id)),
+
   analysisReport: protectedProcedure
     .input(z.object({ slug: z.string(), analysisId: z.string() }))
     .query(async ({ ctx, input }) => {
@@ -181,6 +209,13 @@ export const projectRouter = router({
       if (!analysis) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Historical report not found or analysis did not complete.' })
       }
-      return analysis
+      const suppressions = await prisma.findingSuppression.findMany({
+        where: { projectId: project.id },
+        select: { ruleId: true, file: true },
+      })
+      return {
+        ...analysis,
+        findings: filterStoredFindings(analysis.findings, suppressions),
+      }
     }),
 })

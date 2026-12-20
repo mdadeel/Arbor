@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Code2,
   ExternalLink,
+  EyeOff,
   FileCode,
   Info,
   Lightbulb,
@@ -38,6 +39,8 @@ interface FindingItemProps {
   repoUrl?: string
   commitSha?: string | null
   className?: string
+  onSuppress?: () => void
+  suppressPending?: boolean
 }
 
 const severityStyles: Record<Severity, { label: string; icon: typeof AlertCircle; style: string }> = {
@@ -58,7 +61,14 @@ const severityStyles: Record<Severity, { label: string; icon: typeof AlertCircle
   },
 }
 
-export function FindingItem({ finding, repoUrl, commitSha, className }: FindingItemProps) {
+export function FindingItem({
+  finding,
+  repoUrl,
+  commitSha,
+  className,
+  onSuppress,
+  suppressPending,
+}: FindingItemProps) {
   const severity = severityStyles[finding.severity]
   const SeverityIcon = severity.icon
   const cleanRepoUrl = repoUrl?.replace(/\.git\/?$/, '')
@@ -103,7 +113,7 @@ export function FindingItem({ finding, repoUrl, commitSha, className }: FindingI
             {finding.detail}
           </p>
 
-          {(finding.file || githubFileUrl || vscodeUrl) && (
+          {(finding.file || githubFileUrl || vscodeUrl || onSuppress) && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {finding.file && (
                 <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-border/70 bg-background/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">
@@ -130,6 +140,22 @@ export function FindingItem({ finding, repoUrl, commitSha, className }: FindingI
                 >
                   Open in VS Code <Code2 className="h-3 w-3" aria-hidden="true" />
                 </a>
+              )}
+              {onSuppress && (
+                <button
+                  type="button"
+                  onClick={onSuppress}
+                  disabled={suppressPending}
+                  title={
+                    finding.file
+                      ? 'Hide this rule for this file in reports'
+                      : 'Hide this rule across the project in reports'
+                  }
+                  className="inline-flex min-h-7 items-center gap-1 rounded-md border border-border/70 px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                >
+                  <EyeOff className="h-3 w-3" aria-hidden="true" />
+                  {finding.file ? 'Suppress in file' : 'Suppress rule'}
+                </button>
               )}
             </div>
           )}

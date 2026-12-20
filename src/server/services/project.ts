@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { filterStoredFindings } from '@/lib/finding-suppression'
 
 export function slugify(input: string): string {
   return input
@@ -90,7 +91,7 @@ export async function getProjectBySlug(userId: string, slug: string) {
   })
   if (!project) return null
 
-  const [analyses, latestCompletedAnalysis] = await Promise.all([
+  const [analyses, latestCompletedAnalysis, suppressions] = await Promise.all([
     prisma.analysis.findMany({
       where: { projectId: project.id },
       orderBy: { createdAt: 'desc' },
@@ -136,12 +137,25 @@ export async function getProjectBySlug(userId: string, slug: string) {
         completedAt: true,
       },
     }),
+    prisma.findingSuppression.findMany({
+      where: { projectId: project.id },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, ruleId: true, file: true, reason: true, createdAt: true },
+    }),
   ])
+
+  const visibleLatest = latestCompletedAnalysis
+    ? {
+        ...latestCompletedAnalysis,
+        findings: filterStoredFindings(latestCompletedAnalysis.findings, suppressions),
+      }
+    : null
 
   return {
     ...project,
     analyses,
-    latestCompletedAnalysis,
+    latestCompletedAnalysis: visibleLatest,
+    suppressions,
     analysesCount: project._count.analyses,
   }
 }

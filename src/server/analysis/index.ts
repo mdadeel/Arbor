@@ -15,6 +15,7 @@ import { auditDesignSystem, designSystemFindings } from './designSystem'
 import type { ComponentAuditSummary } from './designSystem'
 import { computeScores } from './score'
 import { enrichFinding } from './finding-guidance'
+import { disabledRuleIds, loadArborConfig } from './config'
 import {
   ENV_EXAMPLE_FILES,
   scanSecrets,
@@ -209,10 +210,14 @@ export function runAnalysis(
     }
   }
 
+  // Per-repo config never fails the scan: an invalid file is ignored and
+  // surfaced as a warning finding below.
+  const { config, error: configError } = loadArborConfig(repoDir)
   const inventory = collectFiles(repoDir, {
     maxFiles: options.maxFiles,
     maxRepoBytes: options.maxRepoSizeBytes,
     maxDepth: options.maxDirectoryDepth,
+    ignore: config.ignore,
   })
   checkDeadline()
   const files = inventory.files.map((entry) => entry.path)
@@ -532,6 +537,22 @@ export function runAnalysis(
       detail: 'The scan found large source files but few recognizable React components; confirm that this matches the project architecture.',
     })
   }
+  if (configError) {
+    findings.push({
+      id: 'arbor-config-invalid',
+      ruleId: 'arbor-config-invalid',
+      category: 'analysis',
+      severity: 'warning',
+      title: 'Invalid .arbor.json — configuration ignored',
+      detail: `.arbor.json could not be used: ${configError}. The scan ran with built-in defaults.`,
+      evidence: [`.arbor.json rejected (${configError})`],
+    })
+  }
+
+  const disabled = disabledRuleIds(config)
+  const activeFindings = disabled.size
+    ? findings.filter((finding) => !disabled.has(finding.ruleId ?? finding.id))
+    : findings
 
   const scores = computeScores({
     avgFileLines: structure.avgFileLines,
@@ -598,7 +619,7 @@ export function runAnalysis(
     },
     importGraph: { nodes: [...graphNodes], edges } as ImportGraph,
     designSystem,
-    findings: finalizeFindings(findings),
+    findings: finalizeFindings(activeFindings),
     scores,
   }
 }

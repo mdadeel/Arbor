@@ -5,6 +5,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { env } from '@/lib/env'
 import { ANALYSIS_VERSION, runAnalysis } from '@/server/analysis'
+import { filterSuppressedFindings } from '@/lib/finding-suppression'
 import { AnalysisLimitError } from '@/server/analysis/walk'
 import { analysisOptionsFromEnv } from '@/server/analysis/options'
 import { cloneRepo, repoDirFor } from '@/server/services/clone'
@@ -35,6 +36,7 @@ const ANALYZE_SELECT = {
       userId: true,
       repoUrl: true,
       repoFullName: true,
+      suppressions: { select: { ruleId: true, file: true } },
     },
   },
 } satisfies Prisma.AnalysisSelect
@@ -148,7 +150,7 @@ export async function processRepositoryAnalysis(
       throw new AnalysisLimitError('Analysis timed out while the repository was being cloned.', 'ANALYSIS_TIMEOUT')
     }
     const report = runAnalysis(repoDir, analysisOptionsFromEnv(budgetMs))
-    const findings = report.findings
+    const findings = filterSuppressedFindings(report.findings, project.suppressions)
     const scores = report.scores
     const persistedMetrics = {
       ...report.metrics,

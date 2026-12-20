@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { createIgnoreMatcher, parseIgnoreRules, type IgnoreRule } from './glob'
 
 export const DEFAULT_MAX_FILE_SIZE_BYTES = 100 * 1024
 
@@ -14,30 +15,16 @@ export const IGNORED = new Set([
  *  is the exception: CI configuration is part of the repository's real surface. */
 const DOT_DIR_ALLOWLIST = new Set(['.github'])
 
-function isIgnoredDirectory(name: string, extraIgnored: ReadonlySet<string>): boolean {
-  if (IGNORED.has(name) || extraIgnored.has(name)) return true
+function isIgnoredDirectory(name: string): boolean {
+  if (IGNORED.has(name)) return true
   return name.startsWith('.') && !DOT_DIR_ALLOWLIST.has(name)
 }
 
-/**
- * Plain file/directory names listed in the repository's root `.gitignore`.
- *
- * shortcut: only unanchored, glob-free entries are honored (`vendor/`, `case-study`);
- * globs, negations, path-anchored rules and nested `.gitignore` files are skipped.
- * Upgrade to a real matcher if users report ignored paths still being scanned.
- */
-export function readGitignoreNames(rootDir: string): Set<string> {
-  const names = new Set<string>()
+/** Ordered rules from the repository's root `.gitignore` (64 KiB bound). */
+export function readGitignoreRules(rootDir: string): IgnoreRule[] {
   const text = readText(path.join(rootDir, '.gitignore'), 64 * 1024)
-  if (text == null) return names
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#') || line.startsWith('!')) continue
-    const name = line.replace(/\/+$/, '')
-    if (!name || name.includes('/') || /[*?\[\]]/.test(name)) continue
-    names.add(name)
-  }
-  return names
+  if (text == null) return []
+  return parseIgnoreRules(text.split(/\r?\n/), { allowNegations: true })
 }
 
 const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'])
@@ -76,6 +63,8 @@ export interface InventoryLimits {
   maxFiles?: number
   maxRepoBytes?: number
   maxDepth?: number
+  /** Extra exclusion patterns (gitignore syntax, no negations), e.g. `.arbor.json` ignore. */
+  ignore?: string[]
 }
 
 export class AnalysisLimitError extends Error {
@@ -94,7 +83,12 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
   const maxRepoBytes = limits.maxRepoBytes ?? Number.POSITIVE_INFINITY
   const maxDepth = limits.maxDepth ?? 64
   const root = path.resolve(rootDir)
-  const gitignored = readGitignoreNames(root)
+  const ignoreMatcher = createIgnoreMatcher([
+    ...readGitignoreRules(root),
+    ...parseIgnoreRules(limits.ignore ?? [], { allowNegations: false }),
+  ])
+  const relativeToRoot = (absolutePath: string) =>
+    path.relative(root, absolutePath).split(path.sep).join('/')
   const files: FileEntry[] = []
   const pending: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
   let repoBytes = 0
@@ -117,7 +111,8 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
       const absolutePath = path.join(current.dir, entry.name)
 
       if (entry.isDirectory()) {
-        if (isIgnoredDirectory(entry.name, gitignored)) continue
+        if (isIgnoredDirectory(entry.name)) continue
+        if (ignoreMatcher(relativeToRoot(absolutePath), true)) continue
         if (current.depth >= maxDepth) {
           truncated = true
         } else {
@@ -126,7 +121,9 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
         continue
       }
       if (!entry.isFile()) continue
-      if (IGNORED.has(entry.name) || gitignored.has(entry.name)) continue
+      if (IGNORED.has(entry.name)) continue
+      const relativePath = relativeToRoot(absolutePath)
+      if (ignoreMatcher(relativePath, false)) continue
 
       discoveredFilesAtLeast++
       if (files.length >= maxFiles) {
@@ -153,7 +150,7 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
 
       files.push({
         path: absolutePath,
-        relativePath: path.relative(root, absolutePath).split(path.sep).join('/'),
+        relativePath,
         sizeBytes,
       })
     }

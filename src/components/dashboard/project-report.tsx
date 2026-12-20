@@ -61,6 +61,8 @@ import { AnalysisFirstRun } from '@/components/dashboard/analysis-first-run'
 import { AnalysisFailureView } from '@/components/dashboard/analysis-failure-view'
 import { TechStackGroup } from '@/components/dashboard/tech-stack-badge'
 import { FindingItem, FindingData } from '@/components/dashboard/finding-item'
+import { SuppressedFindings, type SuppressionRow } from '@/components/dashboard/suppressed-findings'
+import { findingRuleId } from '@/lib/finding-meta'
 import { buildRecommendedActions } from '@/lib/recommended-actions'
 
 type StructureNode = {
@@ -125,6 +127,7 @@ type ProjectRow = {
   analyses: AnalysisSummary[]
   latestCompletedAnalysis: AnalysisRow | null
   analysesCount?: number
+  suppressions?: SuppressionRow[]
 }
 
 const VALID_TABS = ['overview', 'architecture', 'findings', 'history']
@@ -176,9 +179,24 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
   const latest = project.analyses[0]
   const isRunning = isAnalysisRunning(latest?.status)
 
+  const utils = trpc.useUtils()
   const analyze = trpc.project.analyze.useMutation({
     onSuccess: () => router.refresh(),
   })
+  const suppressFinding = trpc.project.suppressFinding.useMutation({
+    onSuccess: async () => {
+      await utils.project.analysisReport.invalidate()
+      router.refresh()
+    },
+  })
+  const unsuppressFinding = trpc.project.unsuppressFinding.useMutation({
+    onSuccess: async () => {
+      await utils.project.analysisReport.invalidate()
+      router.refresh()
+    },
+  })
+  const suppressionError = suppressFinding.error?.message ?? unsuppressFinding.error?.message ?? null
+  const suppressions = project.suppressions ?? []
 
   // Keep the server-rendered latest status fresh while analysis runs. A repeating
   // interval is required: status can remain queued/analyzing for several polls.
@@ -1164,13 +1182,25 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
 
             {/* TAB: Findings */}
             <TabsContent value="findings" className="space-y-4">
+              <SuppressedFindings
+                suppressions={suppressions}
+                onRestore={(id) => unsuppressFinding.mutate({ slug, id })}
+                pending={unsuppressFinding.isPending}
+              />
+              {suppressionError && (
+                <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-xs text-red-600 dark:text-red-300">
+                  {suppressionError}
+                </p>
+              )}
               {findings.length === 0 ? (
                 <Card className="border-dashed">
                   <CardContent className="py-12 text-center text-xs text-muted-foreground space-y-2">
                     <CheckCircle2 className="h-8 w-8 mx-auto text-emerald-500" />
                     <p className="text-sm font-semibold text-foreground">No findings detected</p>
                     <p className="max-w-md mx-auto">
-                      Inspected files satisfied all current static rules. No critical vulnerabilities, circular imports, or hygiene violations were found in this revision.
+                      {suppressions.length > 0
+                        ? 'No active findings. Suppressed rules are listed above; restore one to show its findings again.'
+                        : 'Inspected files satisfied all current static rules. No critical vulnerabilities, circular imports, or hygiene violations were found in this revision.'}
                     </p>
                   </CardContent>
                 </Card>
@@ -1301,6 +1331,8 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                                   finding={f}
                                   repoUrl={project.repoUrl}
                                   commitSha={activeReport?.commitSha}
+                                  onSuppress={() => suppressFinding.mutate({ slug, ruleId: findingRuleId(f), file: f.file })}
+                                  suppressPending={suppressFinding.isPending}
                                 />
                               ))}
                           </div>
@@ -1323,6 +1355,8 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                                   finding={f}
                                   repoUrl={project.repoUrl}
                                   commitSha={activeReport?.commitSha}
+                                  onSuppress={() => suppressFinding.mutate({ slug, ruleId: findingRuleId(f), file: f.file })}
+                                  suppressPending={suppressFinding.isPending}
                                 />
                               ))}
                           </div>
@@ -1345,6 +1379,8 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                                   finding={f}
                                   repoUrl={project.repoUrl}
                                   commitSha={activeReport?.commitSha}
+                                  onSuppress={() => suppressFinding.mutate({ slug, ruleId: findingRuleId(f), file: f.file })}
+                                  suppressPending={suppressFinding.isPending}
                                 />
                               ))}
                           </div>

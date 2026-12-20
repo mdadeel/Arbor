@@ -4,6 +4,7 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     project: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     analysis: { findFirst: vi.fn(), findMany: vi.fn() },
+    findingSuppression: { findMany: vi.fn() },
   },
 }))
 
@@ -74,16 +75,23 @@ describe('project service', () => {
     vi.mocked(prisma.analysis.findFirst).mockResolvedValueOnce({
       id: 'analysis-2',
       status: 'completed',
-      findings: [],
+      findings: [
+        { id: 'secret-a', ruleId: 'secret-a', category: 'security', severity: 'critical', title: 'a', detail: 'a', file: 'src/a.ts' },
+        { id: 'other', ruleId: 'other', category: 'techDebt', severity: 'info', title: 'b', detail: 'b' },
+      ],
     } as any)
+    vi.mocked(prisma.findingSuppression.findMany).mockResolvedValueOnce([
+      { id: 's1', ruleId: 'secret-a', file: '', reason: null, createdAt: new Date() },
+    ] as any)
 
     const project = await getProjectBySlug('user-1', 'demo')
 
     expect(project).toMatchObject({
       id: 'project-1',
       analysesCount: 3,
-      latestCompletedAnalysis: { id: 'analysis-2' },
+      latestCompletedAnalysis: { id: 'analysis-2', findings: [{ id: 'other' }] },
       analyses: [{ id: 'analysis-2' }],
+      suppressions: [{ id: 's1', ruleId: 'secret-a' }],
     })
     expect(prisma.project.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: 'user-1', slug: 'demo' } })

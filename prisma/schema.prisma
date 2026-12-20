@@ -63,8 +63,9 @@ model Project {
   status         ProjectStatus @default(active)
   lastAnalyzedAt DateTime?
 
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  analyses Analysis[]
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analyses     Analysis[]
+  suppressions FindingSuppression[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -138,4 +139,20 @@ model Analysis {
   @@index([projectId, createdAt(sort: Desc)])
   @@index([projectId, status])
   @@index([status])
+}
+
+model FindingSuppression {
+  id        String   @id @default(cuid())
+  projectId String
+  ruleId    String
+  // Empty string means the rule is suppressed across the whole project.
+  file      String   @default("")
+  reason    String?
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, ruleId, file])
+  @@index([projectId])
 }
