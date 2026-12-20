@@ -22,6 +22,7 @@ import {
 } from '@/server/services/suppressions'
 import { filterStoredFindings } from '@/lib/finding-suppression'
 import { compareCompletedAnalyses } from '@/server/services/analysis-diff'
+import { createShareLink, revokeShareLink } from '@/server/services/share-links'
 
 const RUNNING_STATUSES = ['queued', 'cloning', 'analyzing'] as const
 
@@ -214,6 +215,18 @@ export const projectRouter = router({
       compareCompletedAnalyses(ctx.session.user.id, input.slug, input.analysisId)
     ),
 
+  createShareLink: protectedProcedure
+    .input(z.object({ slug: z.string(), analysisId: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      createShareLink(ctx.session.user.id, input.slug, input.analysisId)
+    ),
+
+  revokeShareLink: protectedProcedure
+    .input(z.object({ slug: z.string(), analysisId: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      revokeShareLink(ctx.session.user.id, input.slug, input.analysisId)
+    ),
+
   analysisReport: protectedProcedure
     .input(z.object({ slug: z.string(), analysisId: z.string() }))
     .query(async ({ ctx, input }) => {
@@ -240,6 +253,7 @@ export const projectRouter = router({
           designSystem: true,
           durationMs: true,
           errorMessage: true,
+          shareTokenHash: true,
           createdAt: true,
           completedAt: true,
         },
@@ -251,9 +265,11 @@ export const projectRouter = router({
         where: { projectId: project.id },
         select: { ruleId: true, file: true },
       })
+      const { shareTokenHash, ...report } = analysis
       return {
-        ...analysis,
+        ...report,
         findings: filterStoredFindings(analysis.findings, suppressions),
+        shareEnabled: Boolean(shareTokenHash),
       }
     }),
 })

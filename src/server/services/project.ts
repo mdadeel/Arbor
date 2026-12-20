@@ -136,6 +136,7 @@ export async function getProjectBySlug(userId: string, slug: string) {
         designSystem: true,
         durationMs: true,
         errorMessage: true,
+        shareTokenHash: true,
         createdAt: true,
         startedAt: true,
         completedAt: true,
@@ -149,10 +150,14 @@ export async function getProjectBySlug(userId: string, slug: string) {
   ])
 
   const visibleLatest = latestCompletedAnalysis
-    ? {
-        ...latestCompletedAnalysis,
-        findings: filterStoredFindings(latestCompletedAnalysis.findings, suppressions),
-      }
+    ? (() => {
+        const { shareTokenHash, ...analysis } = latestCompletedAnalysis
+        return {
+          ...analysis,
+          findings: filterStoredFindings(analysis.findings, suppressions),
+          shareEnabled: Boolean(shareTokenHash),
+        }
+      })()
     : null
 
   return {

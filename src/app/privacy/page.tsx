@@ -30,6 +30,7 @@ const sections: LegalSection[] = [
       'Dependency vulnerability lookups: package names and versions from your npm lockfile (`package-lock.json` or `npm-shrinkwrap.json`), sent to OSV.dev during hosted analysis to check for published advisories. No source code is sent for this lookup.',
       'Churn hotspot metrics: per-file commit counts, changed-line counts, and complexity scores derived from up to 100 recent commits in the temporary clone. Git history is processed locally on the analysis server and deleted with the working copy; only derived hotspot scores are stored.',
       'Optional public score badge: if you embed the badge snippet, the latest completed overall score for that project (or an n/a badge) is publicly readable at `/api/badge/<projectId>`. No findings, file paths, or other report contents are exposed.',
+      'Optional public share links: if you create a share link for a completed report, a read-only snapshot (project name, repository name, branch/commit, scores, key metrics, detected stack, and findings with file paths and line numbers; suppressed findings omitted) is publicly readable at `/share/<token>` until you revoke it. The random capability token is stored only as a SHA-256 hash, the page is marked noindex, and your account details and source files are not included.',
       'Pull request check data: if you enable PR checks, Arbor receives GitHub `pull_request` webhook events containing repository name, PR number, branch names, and commit SHAs, and posts an `arbor/code-health` commit status back to GitHub. Webhook payloads are verified with HMAC-SHA256 and are not stored as raw deliveries; derived analysis results are stored with the project report.',
       'Scheduled re-scan settings: whether scheduled scans are enabled, the chosen cadence, and the next and last scheduled scan times for each project.',
     ],
@@ -52,7 +53,7 @@ const sections: LegalSection[] = [
     id: 'sharing',
     heading: 'Who we share information with',
     paragraphs: [
-      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. During hosted analysis, locked npm package names and versions are sent to OSV.dev (operated by Google) to look up published vulnerability advisories. If you enable the optional AI advisor, finding metadata or report summaries are sent to the AI provider you select (OpenAI or Anthropic) under your own API key. If you use the optional score badge, the latest overall score for that project is publicly served at the badge URL. If you enable PR checks, Arbor creates a repository webhook in your GitHub repository and posts commit statuses with a score summary back to GitHub. We may also disclose information when required by law.',
+      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. During hosted analysis, locked npm package names and versions are sent to OSV.dev (operated by Google) to look up published vulnerability advisories. If you enable the optional AI advisor, finding metadata or report summaries are sent to the AI provider you select (OpenAI or Anthropic) under your own API key. If you use the optional score badge, the latest overall score for that project is publicly served at the badge URL. If you create an optional share link, the report snapshot described above is publicly served at that link until you revoke it. If you enable PR checks, Arbor creates a repository webhook in your GitHub repository and posts commit statuses with a score summary back to GitHub. We may also disclose information when required by law.',
     ],
   },
   {
@@ -66,7 +67,7 @@ const sections: LegalSection[] = [
     id: 'choices',
     heading: 'Your choices',
     paragraphs: [
-      'You can revoke Arbor’s GitHub access at any time from your GitHub settings under Applications. To request access to, correction of, or deletion of your data, open an issue at github.com/mdadeel/Arbor/issues and label it as a privacy request. Do not include personal data, tokens, or secrets in the public issue; we will follow up through GitHub.',
+      'You can revoke Arbor’s GitHub access at any time from your GitHub settings under Applications. You can revoke any public share link from the report at any time, which immediately disables the link. To request access to, correction of, or deletion of your data, open an issue at github.com/mdadeel/Arbor/issues and label it as a privacy request. Do not include personal data, tokens, or secrets in the public issue; we will follow up through GitHub.',
     ],
   },
   {

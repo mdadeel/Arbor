@@ -19,6 +19,7 @@ import {
   Loader2,
   Play,
   Search,
+  Share2,
   ShieldCheck,
   Activity,
 } from 'lucide-react'
@@ -110,6 +111,7 @@ type AnalysisRow = {
   durationMs: number | null
   errorMessage: string | null
   createdAt: string
+  shareEnabled?: boolean
 }
 
 type AnalysisSummary = Pick<
@@ -238,6 +240,25 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
   const reportPlanMutation = trpc.ai.reportPlan.useMutation({
     onSuccess: (data) => setActionPlan(data.output),
   })
+  const [shareUrl, setShareUrl] = useState<string | null>(null)
+  const [shareCopied, setShareCopied] = useState(false)
+  const createShareLink = trpc.project.createShareLink.useMutation({
+    onSuccess: async (data) => {
+      setShareUrl(data.url)
+      setShareCopied(false)
+      await utils.project.analysisReport.invalidate()
+      router.refresh()
+    },
+  })
+  const revokeShareLink = trpc.project.revokeShareLink.useMutation({
+    onSuccess: async () => {
+      setShareUrl(null)
+      setShareCopied(false)
+      await utils.project.analysisReport.invalidate()
+      router.refresh()
+    },
+  })
+  const shareError = createShareLink.error?.message ?? revokeShareLink.error?.message ?? null
 
   // Keep the server-rendered latest status fresh while analysis runs. A repeating
   // interval is required: status can remain queued/analyzing for several polls.
@@ -280,6 +301,8 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
   useEffect(() => {
     setActionPlan(null)
     setAiSuggestions({})
+    setShareUrl(null)
+    setShareCopied(false)
   }, [activeReportId])
 
   const [copied, setCopied] = useState(false)
@@ -319,6 +342,13 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
     await navigator.clipboard.writeText(badge)
     setBadgeCopied(true)
     setTimeout(() => setBadgeCopied(false), 2000)
+  }
+
+  const handleCopyShareLink = async () => {
+    if (!shareUrl) return
+    await navigator.clipboard.writeText(shareUrl)
+    setShareCopied(true)
+    setTimeout(() => setShareCopied(false), 2000)
   }
 
   const scores: AuditScores = activeReport
@@ -519,6 +549,24 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
             </DropdownMenu>
           )}
 
+          {activeReport && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs font-medium cursor-pointer"
+              disabled={createShareLink.isPending}
+              onClick={() => createShareLink.mutate({ slug, analysisId: activeReport.id })}
+              title="Create a read-only public link to this report snapshot (replaces any existing link)"
+            >
+              {createShareLink.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" />
+              )}
+              <span>Share</span>
+            </Button>
+          )}
+
           <Button
             size="sm"
             disabled={isRunning || analyze.isPending}
@@ -569,6 +617,54 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
         </div>
       )}
 
+      {(shareUrl || activeReport?.shareEnabled) && activeReport && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/40 p-3 text-xs"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Share2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+            {shareUrl ? (
+              <>
+                <input
+                  readOnly
+                  value={shareUrl}
+                  aria-label="Share link"
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyShareLink}
+                  className="h-7 gap-1 text-xs cursor-pointer"
+                >
+                  {shareCopied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                  {shareCopied ? 'Copied' : 'Copy link'}
+                </Button>
+              </>
+            ) : (
+              <span className="text-muted-foreground">
+                This report is publicly shared via a read-only link. Click Share to create a new link (replaces the old one).
+              </span>
+            )}
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => revokeShareLink.mutate({ slug, analysisId: activeReport.id })}
+            disabled={revokeShareLink.isPending}
+            className="h-7 text-xs cursor-pointer"
+          >
+            {revokeShareLink.isPending ? 'Revoking...' : 'Revoke link'}
+          </Button>
+        </div>
+      )}
+      {shareError && (
+        <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-300">
+          {shareError}
+        </p>
+      )}
       {analyze.error && (
         <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-300">
           {analyze.error.message}

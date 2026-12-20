@@ -9,6 +9,7 @@ import {
   readText,
 } from './walk'
 import { parseFile } from './ast'
+import { isStructuredLanguageFile, parseStructuredLanguageFile } from './languages'
 import { analyzeStructure } from './structure'
 import { detectTechStack } from './stack'
 import { auditDesignSystem, designSystemFindings } from './designSystem'
@@ -223,8 +224,10 @@ export function runAnalysis(
   const files = inventory.files.map((entry) => entry.path)
   const sourceEntries = inventory.files.filter((entry) => isSourceFile(entry.path))
   const sourceEntriesWithinSize = sourceEntries.filter((entry) => entry.sizeBytes <= options.maxFileSizeBytes)
-  const astEntries = sourceEntriesWithinSize.filter((entry) => isAstSourceFile(entry.path))
-  const parseEntries = astEntries.slice(0, options.maxParseFiles)
+  const parseableEntries = sourceEntriesWithinSize.filter(
+    (entry) => isAstSourceFile(entry.path) || isStructuredLanguageFile(entry.path)
+  )
+  const parseEntries = parseableEntries.slice(0, options.maxParseFiles)
   const parsePaths = new Set(parseEntries.map((entry) => entry.path))
   const entryByPath = new Map(inventory.files.map((entry) => [entry.path, entry]))
 
@@ -301,11 +304,14 @@ export function runAnalysis(
 
     let parsed
     try {
-      parsed = parseFile(entry.path, text, repoDir)
+      parsed = isStructuredLanguageFile(entry.path)
+        ? parseStructuredLanguageFile(entry.path, text, repoDir)
+        : parseFile(entry.path, text, repoDir)
     } catch {
       parseFailedFiles++
       continue
     }
+    for (const envName of parsed.processEnv) sourceEnvSet.add(envName)
     if (parsed.parseFailed) parseFailedFiles++
     else {
       // Count successes only: `parsedFiles` feeds the "N of M files were
@@ -429,12 +435,14 @@ export function runAnalysis(
       (matchesComponentDirectory(entry.relativePath) && textAssetExtensions.has(path.extname(entry.path).toLowerCase()))
   })
   const skippedLargeFiles = relevantTextEntries.filter((entry) => entry.sizeBytes > options.maxFileSizeBytes).length
-  const unsupportedSourceFiles = sourceEntries.filter((entry) => !isAstSourceFile(entry.path)).length
+  const unsupportedSourceFiles = sourceEntries.filter(
+    (entry) => !isAstSourceFile(entry.path) && !isStructuredLanguageFile(entry.path)
+  ).length
   // Source in languages the engine cannot parse at all (Go, Python, Rust, …). Without
   // this the report looks complete for a repository none of whose code was read.
   const foreignSourceEntries = inventory.files.filter((entry) => isForeignSourceFile(entry.path))
   const foreignSourceFiles = foreignSourceEntries.length
-  const parserLimitReached = astEntries.length > parseEntries.length
+  const parserLimitReached = parseableEntries.length > parseEntries.length
   const partial = Boolean(
     inventory.truncated || skippedLargeFiles || parserLimitReached || parseFailedFiles ||
     unsupportedSourceFiles || unreadableSourceFiles || foreignSourceFiles
@@ -482,7 +490,7 @@ export function runAnalysis(
       reasons.push(`${skippedLargeFiles} file(s) larger than ${Math.round(options.maxFileSizeBytes / 1024)} KiB were not read.`)
     }
     if (parserLimitReached) {
-      reasons.push(`AST inspection was capped at ${options.maxParseFiles.toLocaleString()} of ${astEntries.length.toLocaleString()} supported source files.`)
+      reasons.push(`Source inspection was capped at ${options.maxParseFiles.toLocaleString()} of ${parseableEntries.length.toLocaleString()} supported source files.`)
     }
     if (parseFailedFiles) reasons.push(`${parseFailedFiles} source file(s) could not be parsed.`)
     if (unsupportedSourceFiles) reasons.push(`${unsupportedSourceFiles} Vue/Svelte source file(s) were counted but not AST-analyzed.`)

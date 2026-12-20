@@ -27,16 +27,16 @@ export function readGitignoreRules(rootDir: string): IgnoreRule[] {
   return parseIgnoreRules(text.split(/\r?\n/), { allowNegations: true })
 }
 
-const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'])
+const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.py', '.go'])
 const AST_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'])
 
 /**
- * Languages the stack detector recognizes but the Babel-based pipeline cannot parse.
+ * Languages the stack detector recognizes but the pipeline cannot parse.
  * They are counted so a report can say what it did not analyze, instead of silently
  * returning a clean result for a repository it never read.
  */
 const FOREIGN_SOURCE_EXT = new Set([
-  '.py', '.go', '.rs', '.rb', '.php', '.java', '.kt', '.kts', '.cs', '.swift',
+  '.rs', '.rb', '.php', '.java', '.kt', '.kts', '.cs', '.swift',
   '.c', '.h', '.cc', '.cpp', '.hpp', '.m', '.mm', '.scala', '.ex', '.exs',
   '.dart', '.lua', '.pl', '.r', '.jl', '.hs', '.clj', '.erl', '.zig',
 ])

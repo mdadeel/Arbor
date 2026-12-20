@@ -1,6 +1,6 @@
 # Arbor
 
-Deterministic codebase architecture and health reports for GitHub repositories. Arbor parses JavaScript and TypeScript with Babel AST tooling, maps local imports, runs explicit static checks, and stores inspectable reports (scores, structure, dependency graph, findings) - no AI provider required and no source files retained after analysis. An optional bring-your-own-key AI advisor can add advisory fix suggestions without changing scores or findings.
+Deterministic codebase architecture and health reports for GitHub repositories. Arbor parses JavaScript and TypeScript with Babel AST tooling, runs lightweight structural analysis for Python and Go, maps local imports, runs explicit static checks, and stores inspectable reports (scores, structure, dependency graph, findings) - no AI provider required and no source files retained after analysis. An optional bring-your-own-key AI advisor can add advisory fix suggestions without changing scores or findings.
 
 ## Stack
 
@@ -16,6 +16,8 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Architecture map (module import graph with circular dependency detection)
 - Health scores across architecture, tech debt, performance, documentation, security, and design system
 - Static findings with file/line evidence (secrets patterns, undocumented env vars, unused deps, dead exports, `any` usage, accessibility, etc.)
+- Multi-language coverage: full Babel AST analysis for JavaScript/TypeScript plus dependency-free structural analysis for Python and Go (imports, functions, cyclomatic complexity, environment variables, log calls); other languages are reported as not analyzed instead of silently skipped
+- Optional public share links: create or revoke a read-only capability URL (`/share/<token>`) for a completed report snapshot; the random token is stored only as a SHA-256 hash, invalid/revoked links return 404, and the page is `noindex`
 - Dependency vulnerability findings from OSV.dev for installed npm packages in `package-lock.json` / `npm-shrinkwrap.json` (hosted worker; only package names and versions are sent, and lookup failures surface as an analysis warning)
 - Git churn × complexity hotspots from up to 100 recent commits in the temporary clone (overview card, markdown section, and `hotspot-churn-complexity` finding; read locally, no external service)
 - Trust controls: glob-aware `.gitignore`, per-repo `.arbor.json`, finding suppression with restore, and scan-to-scan diffs
@@ -44,7 +46,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
    curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/worker/process
    ```
 
-   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. Each processor run also enqueues projects whose scheduled re-scan is due. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score). PR checks require `GITHUB_WEBHOOK_SECRET` on the server and a GitHub token with admin access to create the repository webhook.
+   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. Each processor run also enqueues projects whose scheduled re-scan is due. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score). PR checks require `GITHUB_WEBHOOK_SECRET` on the server and a GitHub token with admin access to create the repository webhook. Public share links are opt-in per report snapshot and can be revoked from the report at any time (the project owner remains hidden and no source files are included).
 
 ## Scripts
 

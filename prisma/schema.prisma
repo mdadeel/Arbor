@@ -145,6 +145,10 @@ model Analysis {
   durationMs   Int?
   errorMessage String?
 
+  // Optional public share link: SHA-256 hash of the capability token (never the token itself).
+  shareTokenHash String?   @unique
+  sharedAt       DateTime?
+
   project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   aiSuggestions AiSuggestion[]
 
