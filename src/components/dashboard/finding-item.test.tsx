@@ -67,3 +67,30 @@ describe('FindingItem suppression', () => {
     expect(screen.queryByText('Suppress in file')).toBeNull()
   })
 })
+
+describe('FindingItem AI suggestion', () => {
+  const suggestion = {
+    verdict: 'likely_issue' as const,
+    summary: 'The token looks real.',
+    steps: ['Rotate the token', 'Remove it from source'],
+    exampleFix: 'const token = process.env.GITHUB_TOKEN',
+    caveats: ['Verify the token is revoked.'],
+  }
+
+  it('requests an AI suggestion and renders verdict, steps and caveats', () => {
+    const onAiSuggestion = vi.fn()
+    const { rerender } = render(
+      <FindingItem finding={finding} onAiSuggestion={onAiSuggestion} />
+    )
+
+    fireEvent.click(screen.getByText('AI suggestion'))
+    expect(onAiSuggestion).toHaveBeenCalledTimes(1)
+
+    rerender(<FindingItem finding={finding} onAiSuggestion={onAiSuggestion} aiSuggestion={suggestion} />)
+    expect(screen.getByText('AI suggestion — advisory only')).toBeDefined()
+    expect(screen.getByText('Likely issue')).toBeDefined()
+    expect(screen.getByText('The token looks real.')).toBeDefined()
+    expect(screen.getByText('Rotate the token')).toBeDefined()
+    expect(screen.getByText('Verify the token is revoked.')).toBeDefined()
+  })
+})

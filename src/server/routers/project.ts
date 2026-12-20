@@ -18,6 +18,7 @@ import {
   unsuppressFinding,
 } from '@/server/services/suppressions'
 import { filterStoredFindings } from '@/lib/finding-suppression'
+import { compareCompletedAnalyses } from '@/server/services/analysis-diff'
 
 const RUNNING_STATUSES = ['queued', 'cloning', 'analyzing'] as const
 
@@ -175,6 +176,12 @@ export const projectRouter = router({
   unsuppressFinding: protectedProcedure
     .input(z.object({ slug: z.string(), id: z.string().min(1) }))
     .mutation(({ ctx, input }) => unsuppressFinding(ctx.session.user.id, input.slug, input.id)),
+
+  compare: protectedProcedure
+    .input(z.object({ slug: z.string(), analysisId: z.string() }))
+    .query(({ ctx, input }) =>
+      compareCompletedAnalyses(ctx.session.user.id, input.slug, input.analysisId)
+    ),
 
   analysisReport: protectedProcedure
     .input(z.object({ slug: z.string(), analysisId: z.string() }))

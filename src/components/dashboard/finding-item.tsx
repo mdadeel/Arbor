@@ -1,4 +1,5 @@
 import { findingDetectionMethod, findingRuleId } from '@/lib/finding-meta'
+import type { FindingSuggestion } from '@/lib/ai-schemas'
 import {
   AlertCircle,
   AlertTriangle,
@@ -10,6 +11,7 @@ import {
   FileCode,
   Info,
   Lightbulb,
+  Sparkles,
   Wrench,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -41,6 +43,15 @@ interface FindingItemProps {
   className?: string
   onSuppress?: () => void
   suppressPending?: boolean
+  onAiSuggestion?: () => void
+  aiSuggestionPending?: boolean
+  aiSuggestion?: FindingSuggestion | null
+}
+
+const verdictLabels: Record<FindingSuggestion['verdict'], string> = {
+  likely_issue: 'Likely issue',
+  needs_review: 'Needs review',
+  likely_false_positive: 'Likely false positive',
 }
 
 const severityStyles: Record<Severity, { label: string; icon: typeof AlertCircle; style: string }> = {
@@ -68,6 +79,9 @@ export function FindingItem({
   className,
   onSuppress,
   suppressPending,
+  onAiSuggestion,
+  aiSuggestionPending,
+  aiSuggestion,
 }: FindingItemProps) {
   const severity = severityStyles[finding.severity]
   const SeverityIcon = severity.icon
@@ -113,7 +127,7 @@ export function FindingItem({
             {finding.detail}
           </p>
 
-          {(finding.file || githubFileUrl || vscodeUrl || onSuppress) && (
+          {(finding.file || githubFileUrl || vscodeUrl || onSuppress || onAiSuggestion) && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {finding.file && (
                 <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-border/70 bg-background/60 px-2 py-1 font-mono text-[11px] text-muted-foreground">
@@ -157,7 +171,62 @@ export function FindingItem({
                   {finding.file ? 'Suppress in file' : 'Suppress rule'}
                 </button>
               )}
+              {onAiSuggestion && (
+                <button
+                  type="button"
+                  onClick={onAiSuggestion}
+                  disabled={aiSuggestionPending}
+                  title="Ask your configured AI provider for advisory fix guidance (metadata only)"
+                  className="inline-flex min-h-7 items-center gap-1 rounded-md border border-primary/30 bg-primary/5 px-2 text-[11px] text-primary transition-colors hover:bg-primary/10 disabled:opacity-50"
+                >
+                  {aiSuggestionPending ? (
+                    <Sparkles className="h-3 w-3 animate-pulse" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  {aiSuggestionPending
+                    ? 'Asking AI…'
+                    : aiSuggestion
+                      ? 'Regenerate AI suggestion'
+                      : 'AI suggestion'}
+                </button>
+              )}
             </div>
+          )}
+
+          {aiSuggestion && (
+            <section
+              className="space-y-2 rounded-lg border border-primary/25 bg-primary/[0.04] p-3"
+              aria-label="AI suggestion (advisory only)"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-foreground">
+                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>AI suggestion — advisory only</span>
+                <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                  {verdictLabels[aiSuggestion.verdict]}
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-label-secondary">{aiSuggestion.summary}</p>
+              {aiSuggestion.steps.length > 0 && (
+                <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-label-primary">
+                  {aiSuggestion.steps.map((step, index) => (
+                    <li key={`${index}-${step}`}>{step}</li>
+                  ))}
+                </ol>
+              )}
+              {aiSuggestion.exampleFix && (
+                <pre className="overflow-x-auto rounded-md border border-border/60 bg-background/70 p-2 font-mono text-[11px] leading-relaxed text-label-secondary">
+                  {aiSuggestion.exampleFix}
+                </pre>
+              )}
+              {aiSuggestion.caveats.length > 0 && (
+                <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-label-tertiary">
+                  {aiSuggestion.caveats.map((caveat, index) => (
+                    <li key={`${index}-${caveat}`}>{caveat}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
 
           <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px] text-label-tertiary">

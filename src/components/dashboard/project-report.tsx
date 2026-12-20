@@ -62,7 +62,10 @@ import { AnalysisFailureView } from '@/components/dashboard/analysis-failure-vie
 import { TechStackGroup } from '@/components/dashboard/tech-stack-badge'
 import { FindingItem, FindingData } from '@/components/dashboard/finding-item'
 import { SuppressedFindings, type SuppressionRow } from '@/components/dashboard/suppressed-findings'
+import { AnalysisDiffCard } from '@/components/dashboard/analysis-diff-card'
+import { ActionPlanCard } from '@/components/dashboard/action-plan-card'
 import { findingRuleId } from '@/lib/finding-meta'
+import type { AiActionPlan, FindingSuggestion } from '@/lib/ai-schemas'
 import { buildRecommendedActions } from '@/lib/recommended-actions'
 
 type StructureNode = {
@@ -198,6 +201,24 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
   const suppressionError = suppressFinding.error?.message ?? unsuppressFinding.error?.message ?? null
   const suppressions = project.suppressions ?? []
 
+  const aiSettingsQuery = trpc.ai.settings.useQuery()
+  const aiConfigured = Boolean(
+    aiSettingsQuery.data?.hasOpenaiKey || aiSettingsQuery.data?.hasAnthropicKey
+  )
+  const [aiSuggestions, setAiSuggestions] = useState<Record<string, FindingSuggestion>>({})
+  const [pendingFindingId, setPendingFindingId] = useState<string | null>(null)
+  const [actionPlan, setActionPlan] = useState<AiActionPlan | null>(null)
+  const findingSuggestion = trpc.ai.findingSuggestion.useMutation({
+    onMutate: (variables) => setPendingFindingId(variables.findingId),
+    onSuccess: (data, variables) => {
+      setAiSuggestions((prev) => ({ ...prev, [variables.findingId]: data.output }))
+    },
+    onSettled: () => setPendingFindingId(null),
+  })
+  const reportPlanMutation = trpc.ai.reportPlan.useMutation({
+    onSuccess: (data) => setActionPlan(data.output),
+  })
+
   // Keep the server-rendered latest status fresh while analysis runs. A repeating
   // interval is required: status can remain queued/analyzing for several polls.
   useEffect(() => {
@@ -230,6 +251,16 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
   const completed = project.latestCompletedAnalysis
   const isViewingHistorical = Boolean(historicalAnalysisId && historicalQuery.data)
   const activeReport = (isViewingHistorical ? (historicalQuery.data as unknown as AnalysisRow) : completed) ?? null
+  const diffQuery = trpc.project.compare.useQuery(
+    { slug, analysisId: activeReport?.id ?? '' },
+    { enabled: Boolean(activeReport), retry: false }
+  )
+
+  const activeReportId = activeReport?.id ?? null
+  useEffect(() => {
+    setActionPlan(null)
+    setAiSuggestions({})
+  }, [activeReportId])
 
   const [copied, setCopied] = useState(false)
 
@@ -709,6 +740,8 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                 </CardContent>
               </Card>
 
+              <AnalysisDiffCard diff={diffQuery.data ?? null} />
+
               {/* Executive Architecture Health Snapshot */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 <Card className="border-border lg:col-span-1">
@@ -948,6 +981,18 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                   </CardContent>
                 </Card>
               )}
+
+              <ActionPlanCard
+                configured={aiConfigured}
+                plan={actionPlan}
+                pending={reportPlanMutation.isPending}
+                error={reportPlanMutation.error?.message ?? null}
+                onGenerate={() => {
+                  if (activeReport) {
+                    reportPlanMutation.mutate({ slug, analysisId: activeReport.id })
+                  }
+                }}
+              />
 
               {/* Categorized Tech Stack */}
               {stackItems.length > 0 && (
@@ -1192,6 +1237,11 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                   {suppressionError}
                 </p>
               )}
+              {findingSuggestion.error && (
+                <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-xs text-red-600 dark:text-red-300">
+                  {findingSuggestion.error.message}
+                </p>
+              )}
               {findings.length === 0 ? (
                 <Card className="border-dashed">
                   <CardContent className="py-12 text-center text-xs text-muted-foreground space-y-2">
@@ -1333,6 +1383,18 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                                   commitSha={activeReport?.commitSha}
                                   onSuppress={() => suppressFinding.mutate({ slug, ruleId: findingRuleId(f), file: f.file })}
                                   suppressPending={suppressFinding.isPending}
+                                  onAiSuggestion={
+                                    aiConfigured && activeReport
+                                      ? () =>
+                                          findingSuggestion.mutate({
+                                            slug,
+                                            analysisId: activeReport.id,
+                                            findingId: f.id,
+                                          })
+                                      : undefined
+                                  }
+                                  aiSuggestionPending={pendingFindingId === f.id}
+                                  aiSuggestion={aiSuggestions[f.id] ?? null}
                                 />
                               ))}
                           </div>
@@ -1357,6 +1419,18 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                                   commitSha={activeReport?.commitSha}
                                   onSuppress={() => suppressFinding.mutate({ slug, ruleId: findingRuleId(f), file: f.file })}
                                   suppressPending={suppressFinding.isPending}
+                                  onAiSuggestion={
+                                    aiConfigured && activeReport
+                                      ? () =>
+                                          findingSuggestion.mutate({
+                                            slug,
+                                            analysisId: activeReport.id,
+                                            findingId: f.id,
+                                          })
+                                      : undefined
+                                  }
+                                  aiSuggestionPending={pendingFindingId === f.id}
+                                  aiSuggestion={aiSuggestions[f.id] ?? null}
                                 />
                               ))}
                           </div>
@@ -1381,6 +1455,18 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
                                   commitSha={activeReport?.commitSha}
                                   onSuppress={() => suppressFinding.mutate({ slug, ruleId: findingRuleId(f), file: f.file })}
                                   suppressPending={suppressFinding.isPending}
+                                  onAiSuggestion={
+                                    aiConfigured && activeReport
+                                      ? () =>
+                                          findingSuggestion.mutate({
+                                            slug,
+                                            analysisId: activeReport.id,
+                                            findingId: f.id,
+                                          })
+                                      : undefined
+                                  }
+                                  aiSuggestionPending={pendingFindingId === f.id}
+                                  aiSuggestion={aiSuggestions[f.id] ?? null}
                                 />
                               ))}
                           </div>

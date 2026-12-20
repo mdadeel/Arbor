@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { Github, User } from 'lucide-react'
+import { Github, Sparkles, User } from 'lucide-react'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { Badge } from '@/components/ui/badge'
@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { GitHubConnections } from '@/components/dashboard/settings/github-connections'
+import { AiSettings } from '@/components/dashboard/settings/ai-settings'
 
 export default async function SettingsPage({
   searchParams,
@@ -18,14 +19,14 @@ export default async function SettingsPage({
 
   const user = session.user
   const { tab } = (await searchParams) ?? {}
-  const defaultTab = tab === 'connections' ? 'connections' : 'profile'
+  const defaultTab = tab === 'connections' || tab === 'ai' ? tab : 'profile'
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       <div>
         <h1 className="font-display text-xl font-semibold tracking-tight">Settings</h1>
         <p className="text-xs text-muted-foreground">
-          Manage your developer profile and GitHub connection.
+          Manage your developer profile, GitHub connection, and optional AI advisor.
         </p>
       </div>
 
@@ -38,6 +39,10 @@ export default async function SettingsPage({
           <TabsTrigger value="connections" className="text-xs gap-1.5">
             <Github className="h-3.5 w-3.5" />
             GitHub Connections
+          </TabsTrigger>
+          <TabsTrigger value="ai" className="text-xs gap-1.5">
+            <Sparkles className="h-3.5 w-3.5" />
+            AI Advisor
           </TabsTrigger>
         </TabsList>
 
@@ -73,6 +78,11 @@ export default async function SettingsPage({
         {/* Connections Tab */}
         <TabsContent value="connections" className="space-y-4">
           <GitHubConnections />
+        </TabsContent>
+
+        {/* AI Advisor Tab */}
+        <TabsContent value="ai" className="space-y-4">
+          <AiSettings />
         </TabsContent>
       </Tabs>
     </div>

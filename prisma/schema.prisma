@@ -35,8 +35,14 @@ model User {
   tokenExpiresAt    DateTime?
   tokenScope        String?
 
+  // Optional BYOK AI advisor settings. API keys are encrypted at application layer.
+  openaiApiKey    String?
+  anthropicApiKey String?
+  aiModel         String?
+
   projects       Project[]
   githubAccounts GitHubAccount[]
+  aiSuggestions  AiSuggestion[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -129,7 +135,8 @@ model Analysis {
   durationMs   Int?
   errorMessage String?
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  aiSuggestions AiSuggestion[]
 
   startedAt   DateTime?
   completedAt DateTime?
@@ -155,4 +162,27 @@ model FindingSuppression {
 
   @@unique([projectId, ruleId, file])
   @@index([projectId])
+}
+
+model AiSuggestion {
+  id         String @id @default(cuid())
+  userId     String
+  analysisId String
+  // 'finding' or 'report'; empty findingKey for report-level plans.
+  kind       String
+  findingKey String @default("")
+  inputHash  String
+  provider   String
+  model      String
+  output     Json
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  analysis Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([analysisId, kind, findingKey])
+  @@index([userId, createdAt])
+  @@index([analysisId])
 }

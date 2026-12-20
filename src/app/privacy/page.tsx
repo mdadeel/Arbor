@@ -26,6 +26,7 @@ const sections: LegalSection[] = [
       'Repository metadata: repository name, URL, default branch, visibility, and the projects you connect.',
       'Analysis results: scores, module structure, import relationships, and findings with file paths and line numbers.',
       'Environment documentation status: variable names referenced by source code and whether they appear in your env example file. Arbor does not store environment variable values.',
+      'Optional AI advisor settings: the provider, model, an encrypted API key you choose to save, and cached AI suggestions linked to your report. AI API keys are encrypted at rest with AES-256-GCM and are never shown again after saving.',
     ],
   },
   {
@@ -39,14 +40,14 @@ const sections: LegalSection[] = [
     id: 'use',
     heading: 'How we use information',
     paragraphs: [
-      'We use this information to run analyses, show reports to you, keep accounts secure, and respond to support requests. We do not sell personal information, and we do not use repository content to train AI models. The audit is rule-based and does not send source code to an AI service.',
+      'We use this information to run analyses, show reports to you, keep accounts secure, and respond to support requests. We do not sell personal information, and we do not use repository content to train AI models. The audit engine is rule-based and does not send source code to an AI service. If you choose to use the optional AI advisor with your own OpenAI or Anthropic API key, Arbor sends only finding metadata (rule, category, severity, title, detail, file, recommendation) or report summaries (scores, selected metrics, top finding metadata) to your selected provider so it can return advisory suggestions. No source code or evidence values are sent, and AI output never changes scores, findings, or exports.',
     ],
   },
   {
     id: 'sharing',
     heading: 'Who we share information with',
     paragraphs: [
-      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. We may also disclose information when required by law.',
+      'We share information only with service providers that run Arbor for us, such as hosting and database infrastructure, and with GitHub to read the repositories you authorize. If you enable the optional AI advisor, finding metadata or report summaries are sent to the AI provider you select (OpenAI or Anthropic) under your own API key. We may also disclose information when required by law.',
     ],
   },
   {
@@ -67,7 +68,7 @@ const sections: LegalSection[] = [
     id: 'security',
     heading: 'Security',
     paragraphs: [
-      'We encrypt stored GitHub tokens, restrict access to project data to the account that owns it, and rate-limit analysis requests. No online service can guarantee absolute security, so please protect your GitHub account with strong authentication.',
+      'We encrypt stored GitHub tokens and optional AI API keys with AES-256-GCM, restrict access to project data to the account that owns it, and rate-limit analysis and AI advisor requests. No online service can guarantee absolute security, so please protect your GitHub account with strong authentication.',
     ],
   },
   {

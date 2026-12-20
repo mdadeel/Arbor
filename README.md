@@ -1,12 +1,12 @@
 # Arbor
 
-Deterministic codebase architecture and health reports for GitHub repositories. Arbor parses JavaScript and TypeScript with Babel AST tooling, maps local imports, runs explicit static checks, and stores inspectable reports (scores, structure, dependency graph, findings) — no AI provider required and no source files retained after analysis.
+Deterministic codebase architecture and health reports for GitHub repositories. Arbor parses JavaScript and TypeScript with Babel AST tooling, maps local imports, runs explicit static checks, and stores inspectable reports (scores, structure, dependency graph, findings) - no AI provider required and no source files retained after analysis. An optional bring-your-own-key AI advisor can add advisory fix suggestions without changing scores or findings.
 
 ## Stack
 
 - Next.js 15 (App Router), React 18, TypeScript, Tailwind CSS
 - tRPC v11 + TanStack Query + Zod
-- PostgreSQL + Prisma (4 models: `User`, `Project`, `Analysis`, `GitHubAccount`)
+- PostgreSQL + Prisma (6 models: `User`, `Project`, `Analysis`, `GitHubAccount`, `FindingSuppression`, `AiSuggestion`)
 - NextAuth.js v4 with GitHub OAuth
 - Babel parser/traverse for analysis, React Flow + dagre for the module graph
 
@@ -16,6 +16,8 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Architecture map (module import graph with circular dependency detection)
 - Health scores across architecture, tech debt, performance, documentation, security, and design system
 - Static findings with file/line evidence (secrets patterns, undocumented env vars, unused deps, dead exports, `any` usage, accessibility, etc.)
+- Trust controls: glob-aware `.gitignore`, per-repo `.arbor.json`, finding suppression with restore, and scan-to-scan diffs
+- Optional BYOK AI advisor (OpenAI/Anthropic) for per-finding suggestions and report action plans; keys are encrypted and write-only, only finding metadata/report summaries are sent, and AI never changes scores or findings
 - Markdown and JSON report export
 - Database-backed analysis queue processed by `GET /api/worker/process`
 
