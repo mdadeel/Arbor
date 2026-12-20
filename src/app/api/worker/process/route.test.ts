@@ -4,10 +4,12 @@ const m = vi.hoisted(() => ({
   analysis: { updateMany: vi.fn(), findFirst: vi.fn() },
   pickNext: vi.fn(),
   process: vi.fn(),
+  scheduled: vi.fn(),
 }))
 
 vi.mock('@/lib/env', () => ({ env: { CRON_SECRET: 'cron-test' } }))
 vi.mock('@/lib/prisma', () => ({ prisma: { analysis: m.analysis } }))
+vi.mock('@/lib/rollbar', () => ({ reportError: vi.fn() }))
 vi.mock('@/server/services/analysis-runner', () => ({
   classifyAnalysisError: (error: unknown) => ({
     code: 'ANALYSIS_INTERNAL',
@@ -15,6 +17,9 @@ vi.mock('@/server/services/analysis-runner', () => ({
   }),
   pickNextQueuedAnalysis: m.pickNext,
   processRepositoryAnalysis: m.process,
+}))
+vi.mock('@/server/services/scheduled-scans', () => ({
+  runDueScheduledScans: m.scheduled,
 }))
 
 import { GET } from './route'
@@ -29,6 +34,7 @@ describe('GET /api/worker/process', () => {
     vi.resetAllMocks()
     m.analysis.updateMany.mockResolvedValue({ count: 0 })
     m.pickNext.mockResolvedValue(null)
+    m.scheduled.mockResolvedValue({ queued: 0, skipped: 0 })
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -46,7 +52,11 @@ describe('GET /api/worker/process', () => {
     const response = await GET(request())
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ status: 'idle', results: [] })
+    expect(await response.json()).toEqual({
+      status: 'idle',
+      results: [],
+      scheduled: { queued: 0, skipped: 0 },
+    })
     expect(m.analysis.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -93,7 +103,35 @@ describe('GET /api/worker/process', () => {
 
     const response = await GET(request())
 
-    expect(await response.json()).toEqual({ status: 'idle', results: [] })
+    expect(await response.json()).toEqual({
+      status: 'idle',
+      results: [],
+      scheduled: { queued: 0, skipped: 0 },
+    })
+  })
+
+  it('dispatches due scheduled scans and still processes the queue', async () => {
+    m.scheduled.mockResolvedValueOnce({ queued: 2, skipped: 1 })
+    m.pickNext.mockResolvedValueOnce({ id: 'scheduled-job' }).mockResolvedValueOnce(null)
+    m.process.mockResolvedValueOnce({ status: 'completed', analysisId: 'scheduled-job', durationMs: 10 })
+
+    const response = await GET(request())
+    const body = await response.json()
+
+    expect(m.scheduled).toHaveBeenCalledTimes(1)
+    expect(body.scheduled).toEqual({ queued: 2, skipped: 1 })
+    expect(body.results).toEqual([{ status: 'completed', analysisId: 'scheduled-job' }])
+  })
+
+  it('keeps processing the queue when schedule dispatch fails', async () => {
+    m.scheduled.mockRejectedValueOnce(new Error('db hiccup'))
+    m.pickNext.mockResolvedValueOnce({ id: 'good' }).mockResolvedValueOnce(null)
+    m.process.mockResolvedValueOnce({ status: 'completed', analysisId: 'good', durationMs: 10 })
+
+    const response = await GET(request())
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).results).toEqual([{ status: 'completed', analysisId: 'good' }])
   })
 
   it('stops admitting new work near the execution deadline', async () => {

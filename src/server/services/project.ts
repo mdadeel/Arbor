@@ -86,6 +86,10 @@ export async function getProjectBySlug(userId: string, slug: string) {
       latestScores: true,
       detectedStack: true,
       lastAnalyzedAt: true,
+      scanEnabled: true,
+      scanCadence: true,
+      nextScanAt: true,
+      lastScheduledScanAt: true,
       _count: { select: { analyses: true } },
     },
   })

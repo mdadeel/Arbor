@@ -7,6 +7,7 @@ export const env = createEnv({
     NEXTAUTH_SECRET: z.string().min(1),
     GITHUB_CLIENT_ID: z.string().default(''),
     GITHUB_CLIENT_SECRET: z.string().default(''),
+    GITHUB_WEBHOOK_SECRET: z.string().default(''),
     ENCRYPTION_SECRET: z.string().min(1),
     CLONE_BASE_DIR: z.string().default('/tmp/arbor-clones'),
     CLONE_TIMEOUT: z.coerce.number().default(60),

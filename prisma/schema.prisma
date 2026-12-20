@@ -69,6 +69,12 @@ model Project {
   status         ProjectStatus @default(active)
   lastAnalyzedAt DateTime?
 
+  // Scheduled re-scans (processed by the cron worker when due)
+  scanEnabled         Boolean   @default(false)
+  scanCadence         String    @default("weekly")
+  nextScanAt          DateTime?
+  lastScheduledScanAt DateTime?
+
   user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   analyses     Analysis[]
   suppressions FindingSuppression[]
@@ -110,6 +116,10 @@ model Analysis {
   commitSha     String?
   commitMessage String?
   branch        String
+
+  // Pull-request checks: PR number + requested head SHA (used for dedupe/status)
+  pullRequestNumber Int?
+  requestedCommitSha String?
 
   // Scores (0-100, null until completed)
   overallScore       Int?

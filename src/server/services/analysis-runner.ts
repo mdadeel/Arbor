@@ -14,6 +14,8 @@ import { OSV_TIMEOUT_MS, scanDependencyVulnerabilities } from '@/server/services
 import { GIT_CHURN_TIMEOUT_MS, collectGitChurn } from '@/server/services/git-churn'
 import { enrichFinding } from '@/server/analysis/finding-guidance'
 import { buildHotspots, hotspotFinding } from '@/lib/hotspots'
+import { evaluatePullRequestCheck } from '@/lib/workflow'
+import { publishPullRequestStatus } from '@/server/services/pull-request-checks'
 
 export type AnalysisErrorCode =
   | 'ANALYSIS_TIMEOUT'
@@ -34,10 +36,13 @@ const ANALYZE_SELECT = {
   projectId: true,
   branch: true,
   status: true,
+  pullRequestNumber: true,
+  requestedCommitSha: true,
   project: {
     select: {
       id: true,
       userId: true,
+      slug: true,
       repoUrl: true,
       repoFullName: true,
       suppressions: { select: { ruleId: true, file: true } },
@@ -138,6 +143,7 @@ export async function processRepositoryAnalysis(
       branch: analysis.branch,
       destination: repoDir,
       token: token ?? undefined,
+      pullRequestNumber: analysis.pullRequestNumber ?? undefined,
     })
 
     await prisma.analysis.updateMany({
@@ -223,6 +229,24 @@ export async function processRepositoryAnalysis(
       }),
     ])
 
+    if (analysis.pullRequestNumber != null) {
+      // Commit status reporting is advisory and must never fail the analysis.
+      try {
+        const check = evaluatePullRequestCheck({ overallScore: scores.overall, findings })
+        await publishPullRequestStatus({
+          userId: project.userId,
+          repoFullName: project.repoFullName,
+          sha: analysis.requestedCommitSha ?? sha,
+          state: check.state,
+          description: check.description,
+          slug: project.slug,
+          analysisId,
+        })
+      } catch {
+        // best effort
+      }
+    }
+
     await onProgress?.(100)
     return { status: 'completed', analysisId, durationMs }
   } catch (error) {
@@ -232,6 +256,21 @@ export async function processRepositoryAnalysis(
       where: { id: analysisId, status: { not: 'completed' } },
       data: { status: 'failed', errorMessage: stored.slice(0, 1000), completedAt: new Date() },
     }).catch(() => {})
+    if (analysis.pullRequestNumber != null && analysis.requestedCommitSha) {
+      try {
+        await publishPullRequestStatus({
+          userId: project.userId,
+          repoFullName: project.repoFullName,
+          sha: analysis.requestedCommitSha,
+          state: 'failure',
+          description: `Arbor analysis failed: ${message}`,
+          slug: project.slug,
+          analysisId,
+        })
+      } catch {
+        // best effort
+      }
+    }
     throw error
   } finally {
     try {

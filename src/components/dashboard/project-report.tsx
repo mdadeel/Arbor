@@ -66,6 +66,8 @@ import { SuppressedFindings, type SuppressionRow } from '@/components/dashboard/
 import { AnalysisDiffCard } from '@/components/dashboard/analysis-diff-card'
 import { ActionPlanCard } from '@/components/dashboard/action-plan-card'
 import { HotspotCard } from '@/components/dashboard/hotspot-card'
+import { WorkflowCard } from '@/components/dashboard/workflow-card'
+import { isScanCadence } from '@/lib/workflow'
 import type { HotspotEntry } from '@/server/analysis/types'
 import { findingRuleId } from '@/lib/finding-meta'
 import type { AiActionPlan, FindingSuggestion } from '@/lib/ai-schemas'
@@ -134,6 +136,11 @@ type ProjectRow = {
   latestCompletedAnalysis: AnalysisRow | null
   analysesCount?: number
   suppressions?: SuppressionRow[]
+  scanEnabled?: boolean
+  scanCadence?: string
+  nextScanAt?: string | Date | null
+  lastScheduledScanAt?: string | Date | null
+  prChecksAvailable?: boolean
 }
 
 const VALID_TABS = ['overview', 'architecture', 'findings', 'history']
@@ -186,6 +193,16 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
   const isRunning = isAnalysisRunning(latest?.status)
 
   const utils = trpc.useUtils()
+  const saveSchedule = trpc.project.setSchedule.useMutation({
+    onSuccess: () => {
+      router.refresh()
+    },
+  })
+  const enablePrChecks = trpc.project.enablePrChecks.useMutation({
+    onSuccess: () => {
+      router.refresh()
+    },
+  })
   const analyze = trpc.project.analyze.useMutation({
     onSuccess: () => router.refresh(),
   })
@@ -780,6 +797,22 @@ function InteractiveProjectReport({ slug, project }: { slug: string; project: Pr
               <AnalysisDiffCard diff={diffQuery.data ?? null} />
 
               <HotspotCard hotspots={hotspots} />
+
+              <WorkflowCard
+                initialEnabled={project.scanEnabled ?? false}
+                initialCadence={isScanCadence(project.scanCadence) ? project.scanCadence : 'weekly'}
+                nextScanAt={project.nextScanAt ? new Date(project.nextScanAt).toISOString() : null}
+                lastScheduledScanAt={
+                  project.lastScheduledScanAt ? new Date(project.lastScheduledScanAt).toISOString() : null
+                }
+                prChecksAvailable={project.prChecksAvailable ?? false}
+                onSaveSchedule={async (input) => {
+                  await saveSchedule.mutateAsync({ slug, ...input })
+                }}
+                onEnablePrChecks={async () => {
+                  return enablePrChecks.mutateAsync({ slug })
+                }}
+              />
 
               {/* Executive Architecture Health Snapshot */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

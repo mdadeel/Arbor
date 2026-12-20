@@ -22,6 +22,8 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Optional BYOK AI advisor (OpenAI/Anthropic) for per-finding suggestions and report action plans; keys are encrypted and write-only, only finding metadata/report summaries are sent, and AI never changes scores or findings
 - Markdown, JSON, and SARIF 2.1.0 report export (SARIF for GitHub code scanning)
 - Optional public SVG score badge at `GET /api/badge/[projectId]` (exposes only the latest completed overall score, or `n/a`; copy the Markdown snippet from the export menu)
+- Pull request checks: signature-verified GitHub webhook (`POST /api/github/webhook`) analyzes PR head commits and posts an `arbor/code-health` commit status (fails on critical findings); one-click repository webhook setup from the report Automation card
+- Scheduled re-scans: daily or weekly schedule per project, dispatched by the existing `/api/worker/process` cron worker when due
 - Database-backed analysis queue processed by `GET /api/worker/process`
 
 ## Local Setup
@@ -41,7 +43,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
    curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/worker/process
    ```
 
-   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score).
+   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. Each processor run also enqueues projects whose scheduled re-scan is due. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score). PR checks require `GITHUB_WEBHOOK_SECRET` on the server and a GitHub token with admin access to create the repository webhook.
 
 ## Scripts
 
@@ -53,7 +55,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 
 ## Deployment
 
-- **Vercel:** set `DATABASE_URL`, `NEXTAUTH_SECRET`, `ENCRYPTION_SECRET`, `NEXTAUTH_URL`, `APP_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `CRON_SECRET`; run `npx prisma db push` against the database once.
+- **Vercel:** set `DATABASE_URL`, `NEXTAUTH_SECRET`, `ENCRYPTION_SECRET`, `NEXTAUTH_URL`, `APP_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `CRON_SECRET`, and (for PR checks) `GITHUB_WEBHOOK_SECRET`; run `npx prisma db push` against the database once.
 - **Docker Compose:** `cp .env.example .env && docker compose up -d --build` starts PostgreSQL, applies the Prisma schema, runs the app, and schedules the processor every 60 seconds (no Redis required).
 
 ## Environment Variables
@@ -66,6 +68,7 @@ Validated in `src/lib/env.ts`:
 | `NEXTAUTH_SECRET` | yes | — | NextAuth session secret |
 | `ENCRYPTION_SECRET` | yes | — | AES-256-GCM key for stored GitHub tokens |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | no | `""` | GitHub OAuth App credentials |
+| `GITHUB_WEBHOOK_SECRET` | no | `""` | Shared secret for GitHub `pull_request` webhooks (empty disables PR checks) |
 | `CRON_SECRET` | no | `""` | Bearer token for `/api/worker/process` |
 | `APP_URL` | no | `https://arborgit.vercel.app` | Canonical base URL |
 | `CLONE_BASE_DIR` | no | `/tmp/arbor-clones` | Temporary clone directory |

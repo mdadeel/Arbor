@@ -3,7 +3,10 @@ import { TRPCError } from '@trpc/server'
 import { Prisma } from '@prisma/client'
 import { router, protectedProcedure } from '@/server/trpc'
 import { prisma } from '@/lib/prisma'
+import { env } from '@/lib/env'
 import { normalizeGitHubRepoUrl } from '@/lib/github-repo'
+import { SCAN_CADENCES, nextScanRun } from '@/lib/workflow'
+import { ensureRepositoryWebhook } from '@/server/services/pull-request-checks'
 import { consumeAnalysisQuota } from '@/server/services/quotas'
 import {
   createProject,
@@ -90,7 +93,35 @@ export const projectRouter = router({
     .query(async ({ ctx, input }) => {
       const project = await getProjectBySlug(ctx.session.user.id, slugify(input.slug))
       if (!project) throw new TRPCError({ code: 'NOT_FOUND' })
-      return project
+      return { ...project, prChecksAvailable: Boolean(env.GITHUB_WEBHOOK_SECRET) }
+    }),
+
+  setSchedule: protectedProcedure
+    .input(
+      z.object({
+        slug: z.string(),
+        enabled: z.boolean(),
+        cadence: z.enum(SCAN_CADENCES),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+      return prisma.project.update({
+        where: { id: project.id },
+        data: {
+          scanEnabled: input.enabled,
+          scanCadence: input.cadence,
+          nextScanAt: input.enabled ? nextScanRun(new Date(), input.cadence) : null,
+        },
+        select: { scanEnabled: true, scanCadence: true, nextScanAt: true },
+      })
+    }),
+
+  enablePrChecks: protectedProcedure
+    .input(z.object({ slug: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+      return ensureRepositoryWebhook(ctx.session.user.id, project.repoFullName)
     }),
 
   update: protectedProcedure

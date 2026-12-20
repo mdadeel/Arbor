@@ -8,6 +8,7 @@ import {
   pickNextQueuedAnalysis,
   processRepositoryAnalysis,
 } from '@/server/services/analysis-runner'
+import { runDueScheduledScans } from '@/server/services/scheduled-scans'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
@@ -46,6 +47,14 @@ export async function GET(request: Request) {
     reportError(error, { stage: 'stale-analysis-cleanup' })
   })
 
+  let scheduled = { queued: 0, skipped: 0 }
+  try {
+    scheduled = await runDueScheduledScans()
+  } catch (error) {
+    console.warn('[cron-worker] scheduled scan dispatch failed:', error instanceof Error ? error.name : 'unknown')
+    reportError(error, { stage: 'scheduled-scans' })
+  }
+
   const results: Array<{ status: string; analysisId: string }> = []
   while (results.length < MAX_JOBS_PER_RUN && Date.now() < deadline - 60_000) {
     const analysis = await pickNextQueuedAnalysis()
@@ -70,5 +79,5 @@ export async function GET(request: Request) {
       results.push({ status: 'failed', analysisId: analysis.id })
     }
   }
-  return NextResponse.json({ status: results.length ? 'processed' : 'idle', results })
+  return NextResponse.json({ status: results.length ? 'processed' : 'idle', results, scheduled })
 }

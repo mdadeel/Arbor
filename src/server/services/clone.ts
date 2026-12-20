@@ -15,6 +15,8 @@ export interface CloneRepoOptions {
   branch: string
   destination: string
   token?: string
+  /** When set, clones GitHub's `refs/pull/<n>/head` instead of `branch`. */
+  pullRequestNumber?: number
 }
 
 async function assertRepositoryWithinSizeLimit(repoFullName: string, token?: string): Promise<void> {
@@ -74,7 +76,12 @@ async function assertRepositoryWithinSizeLimit(repoFullName: string, token?: str
 }
 
 export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
-  if (!opts.branch || opts.branch.startsWith('-') || /[\s\0~^:?*\[\\]/.test(opts.branch)) {
+  const pullRequestNumber = opts.pullRequestNumber
+  if (pullRequestNumber !== undefined) {
+    if (!Number.isInteger(pullRequestNumber) || pullRequestNumber <= 0) {
+      throw new Error(`Invalid pull request number '${pullRequestNumber}'`)
+    }
+  } else if (!opts.branch || opts.branch.startsWith('-') || /[\s\0~^:?*\[\\]/.test(opts.branch)) {
     throw new Error(`Invalid branch name '${opts.branch}'`)
   }
 
@@ -108,16 +115,24 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
   const cloneAttempt = async (useCredential: boolean): Promise<string> => {
     fs.rmSync(opts.destination, { recursive: true, force: true })
     fs.mkdirSync(opts.destination, { recursive: true })
-    const cloneGit = simpleGit(timeoutOptions).env(useCredential ? credentialEnv : baseGitEnv)
+    const gitEnv = useCredential ? credentialEnv : baseGitEnv
+    if (pullRequestNumber !== undefined) {
+      // Fork PR heads live at refs/pull/<n>/head on the base repository.
+      const prGit = simpleGit(opts.destination, timeoutOptions).env(gitEnv)
+      await prGit.init()
+      await prGit.addRemote('origin', repoUrl)
+      await prGit.fetch(['--depth=100', '--no-tags', 'origin', `refs/pull/${pullRequestNumber}/head`])
+      await prGit.checkout(['--detach', 'FETCH_HEAD'])
+      return (await prGit.revparse(['HEAD'])).trim()
+    }
+    const cloneGit = simpleGit(timeoutOptions).env(gitEnv)
     await cloneGit.clone(repoUrl, opts.destination, [
       '--depth', '100',
       '--single-branch',
       '--no-tags',
       '--branch', opts.branch,
     ])
-    const repoGit = simpleGit(opts.destination, timeoutOptions).env(
-      useCredential ? credentialEnv : baseGitEnv
-    )
+    const repoGit = simpleGit(opts.destination, timeoutOptions).env(gitEnv)
     return (await repoGit.revparse(['HEAD'])).trim()
   }
 
