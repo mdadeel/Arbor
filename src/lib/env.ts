@@ -9,6 +9,9 @@ export const env = createEnv({
     GITHUB_CLIENT_SECRET: z.string().default(''),
     GITHUB_WEBHOOK_SECRET: z.string().default(''),
     ENCRYPTION_SECRET: z.string().min(1),
+    // Optional key rotation settings. Leave unset for existing single-key deployments.
+    ENCRYPTION_KEY_ID: z.string().regex(/^[a-zA-Z0-9_-]+$/).default('v1'),
+    ENCRYPTION_PREVIOUS_SECRETS: z.string().default(''),
     CLONE_BASE_DIR: z.string().default('/tmp/arbor-clones'),
     CLONE_TIMEOUT: z.coerce.number().default(60),
     MAX_REPO_SIZE_MB: z.coerce.number().int().positive().default(500),
