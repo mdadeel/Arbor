@@ -49,22 +49,25 @@ export const authOptions: NextAuthOptions = {
           tokenScope: account.scope,
         }
 
-        // Match by githubId OR email to avoid unique constraint violations.
-        let dbUser = await prisma.user.findFirst({
-          where: {
-            OR: [{ githubId }, { email }],
-          },
+        // Match strictly by immutable githubId to prevent email-based account takeover.
+        let dbUser = await prisma.user.findUnique({
+          where: { githubId },
         })
 
         if (dbUser) {
           dbUser = await prisma.user.update({
             where: { id: dbUser.id },
-            data: {
-              githubId,
-              ...data,
-            },
+            data,
           })
         } else {
+          const emailOwner = await prisma.user.findUnique({
+            where: { email },
+            select: { id: true },
+          })
+          if (emailOwner) {
+            console.warn('[NextAuth:signIn] Rejected sign-in: email is already associated with a different GitHub account')
+            return '/login?error=OAuthAccountNotLinked'
+          }
           dbUser = await prisma.user.create({
             data: {
               githubId,
@@ -115,21 +118,17 @@ export const authOptions: NextAuthOptions = {
         if (user?.id) {
           token.userId = user.id
         }
-        if (account && (profile || token.email)) {
-          const githubProfile = profile as { id?: number | string } | undefined
-          const gId = githubProfile?.id ? Number(githubProfile.id) : undefined
-          const dbUser = await prisma.user.findFirst({
-            where: {
-              OR: [
-                ...(gId && !isNaN(gId) ? [{ githubId: gId }] : []),
-                ...(token.email ? [{ email: token.email }] : []),
-                ...(user?.email ? [{ email: user.email }] : []),
-              ],
-            },
-            select: { id: true },
-          })
-          if (dbUser) {
-            token.userId = dbUser.id
+        if (account && profile) {
+          const githubProfile = profile as { id?: number | string }
+          const gId = Number(githubProfile.id)
+          if (gId && !isNaN(gId)) {
+            const dbUser = await prisma.user.findUnique({
+              where: { githubId: gId },
+              select: { id: true },
+            })
+            if (dbUser) {
+              token.userId = dbUser.id
+            }
           }
         }
       } catch (err) {

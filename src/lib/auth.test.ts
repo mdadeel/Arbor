@@ -66,18 +66,18 @@ describe('authOptions callbacks', () => {
       expect(result).toBe(false)
     })
 
-    it('links existing user by email without unique constraint violation', async () => {
+    it('updates existing returning user matched by githubId', async () => {
       const existingUser = {
         id: 'user-cuid-existing',
         email: 'adeel@example.com',
         name: 'Adeel',
-        githubId: 99999999,
+        githubId: 12345,
       }
 
-      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(existingUser as any)
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce(existingUser as any)
       vi.mocked(prisma.user.update).mockResolvedValueOnce({
         ...existingUser,
-        githubId: 12345,
+        name: 'adeel',
       } as any)
 
       const result = await callSignIn({
@@ -87,16 +87,38 @@ describe('authOptions callbacks', () => {
       })
 
       expect(result).toBe(true)
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({ where: { githubId: 12345 } })
       expect(prisma.user.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: 'user-cuid-existing' },
-          data: expect.objectContaining({ githubId: 12345 }),
+          data: expect.objectContaining({ githubUsername: 'adeel', email: 'adeel@example.com' }),
         })
       )
+      expect(prisma.user.create).not.toHaveBeenCalled()
+      expect(prisma.gitHubAccount.upsert).toHaveBeenCalledOnce()
+    })
+
+    it('rejects sign-in when email is already linked to a different githubId', async () => {
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'user-cuid-existing' } as any)
+
+      const result = await callSignIn({
+        user: { id: 'gh-attacker', name: 'other', email: 'adeel@example.com' },
+        account: { provider: 'github', type: 'oauth', access_token: 'ghp_other' },
+        profile: { id: 99999, login: 'other' },
+      })
+
+      expect(result).toBe('/login?error=OAuthAccountNotLinked')
+      expect(prisma.user.update).not.toHaveBeenCalled()
+      expect(prisma.user.create).not.toHaveBeenCalled()
+      expect(prisma.gitHubAccount.upsert).not.toHaveBeenCalled()
     })
 
     it('creates new user when no matching user is found', async () => {
-      vi.mocked(prisma.user.findFirst).mockResolvedValueOnce(null)
+      vi.mocked(prisma.user.findUnique)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
       vi.mocked(prisma.user.create).mockResolvedValueOnce({
         id: 'new-user-cuid',
         email: 'newbie@example.com',
@@ -120,7 +142,7 @@ describe('authOptions callbacks', () => {
     })
 
     it('handles database errors gracefully without throwing an exception', async () => {
-      vi.mocked(prisma.user.findFirst).mockRejectedValueOnce(new Error('Connection slot limit reached'))
+      vi.mocked(prisma.user.findUnique).mockRejectedValueOnce(new Error('Connection slot limit reached'))
 
       const result = await callSignIn({
         user: { id: 'gh-1', name: 'testuser', email: 'test@example.com' },
@@ -141,6 +163,34 @@ describe('authOptions callbacks', () => {
       })
 
       expect(token.userId).toBe('user-cuid-123')
+    })
+
+    it('resolves user id strictly by githubId in jwt callback', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({ id: 'user-cuid-gh' } as any)
+
+      const token = await callJwt({
+        token: { email: 'adeel@example.com' },
+        account: { provider: 'github' },
+        profile: { id: 12345 },
+      })
+
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { githubId: 12345 },
+        select: { id: true },
+      })
+      expect(prisma.user.findFirst).not.toHaveBeenCalled()
+      expect(token.userId).toBe('user-cuid-gh')
+    })
+
+    it('does not resolve user id from email alone in jwt callback', async () => {
+      const token = await callJwt({
+        token: { email: 'adeel@example.com' },
+        account: { provider: 'github' },
+      })
+
+      expect(prisma.user.findUnique).not.toHaveBeenCalled()
+      expect(prisma.user.findFirst).not.toHaveBeenCalled()
+      expect(token.userId).toBeUndefined()
     })
 
     it('populates session user id from token', async () => {
