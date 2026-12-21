@@ -1,5 +1,7 @@
 # Arbor — Production Readiness Review (2026-12-17)
 
+> **Historical snapshot:** This review reflects the repository state on 2026-12-17. Several items flagged below (such as missing `.git`, missing error tracking, and `.gitignore` scan scope) have since been addressed on this branch. See `git log` and `README.md` for current state.
+
 Method: read the code, ran the gates, and **ran Arbor's own engine on two repositories**
 to measure accuracy instead of guessing at it. Claims below are tagged FACT (read/ran it)
 or INFERENCE.
