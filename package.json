@@ -45,7 +45,7 @@
     "ajv-draft-04": "^1.0.0",
     "ajv-formats": "^3.0.1",
     "bcryptjs": "^2.4.3",
-    "bullmq": "^5.7.0",
+    "bullmq": "^6.9.0",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
     "dagre": "^0.8.5",
