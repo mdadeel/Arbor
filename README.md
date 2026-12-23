@@ -1,94 +1,137 @@
-# Arbor
+# Arbor: codebase architecture maps and code health reports for GitHub
 
-Deterministic codebase architecture and health reports for GitHub repositories. Arbor parses JavaScript and TypeScript with Babel AST tooling, runs lightweight structural analysis for Python and Go, maps local imports, runs explicit static checks, and stores inspectable reports (scores, structure, dependency graph, findings) - no AI provider required and no source files retained after analysis. An optional bring-your-own-key AI advisor can add advisory fix suggestions without changing scores or findings.
+[![CI](https://github.com/mdadeel/Arbor/actions/workflows/ci.yml/badge.svg)](https://github.com/mdadeel/Arbor/actions/workflows/ci.yml)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-## Stack
+Arbor is an open-source static analysis tool that turns a GitHub repository into an architecture map, a dependency graph and a code health report. It shows how your code fits together, scores it from 0 to 100, and lists what to fix first, with the file and line for each finding.
 
-- Next.js 15 (App Router), React 18, TypeScript, Tailwind CSS
-- tRPC v11 + TanStack Query + Zod
-- PostgreSQL + Prisma (6 models: `User`, `Project`, `Analysis`, `GitHubAccount`, `FindingSuppression`, `AiSuggestion`)
-- NextAuth.js v4 with a GitHub App (or OAuth App) for sign-in
-- Babel parser/traverse for analysis, React Flow + dagre for the module graph
+**[Try Arbor](https://arborgit.vercel.app)** · [See all the checks](https://arborgit.vercel.app/checks) · [Run it on your computer](#run-arbor-locally) · [Use it in GitHub Actions](#use-arbor-in-github-actions)
 
-## Features
+[![Arbor home page with a codebase architecture map in which the orders and billing modules import each other](.github/arbor-codebase-architecture-map.png)](https://arborgit.vercel.app)
 
-- GitHub sign-in and repository connection (projects are private to their owner)
-- Architecture map (module import graph with circular dependency detection)
-- Health scores across architecture, tech debt, performance, documentation, security, and design system
-- Static findings with file/line evidence (secrets patterns, unsafe `eval`/shell/SQL calls, disabled TLS checks, undocumented env vars, unused deps, dead exports, `any` usage, accessibility, etc.)
-- Multi-language coverage: full Babel AST analysis for JavaScript/TypeScript plus dependency-free structural analysis for Python and Go (imports, functions, cyclomatic complexity, environment variables, log calls); other languages are reported as not analyzed instead of silently skipped
-- Optional public share links: create or revoke a read-only capability URL (`/share/<token>`) for a completed report snapshot; the random token is stored only as a SHA-256 hash, invalid/revoked links return 404, and the page is `noindex`
-- Dependency vulnerability findings from OSV.dev for installed npm packages in `package-lock.json` / `npm-shrinkwrap.json` (hosted worker; only package names and versions are sent, and lookup failures surface as an analysis warning)
-- Git churn × complexity hotspots from up to 100 recent commits in the temporary clone (overview card, markdown section, and `hotspot-churn-complexity` finding; read locally, no external service)
-- Trust controls: glob-aware `.gitignore`, per-repo `.arbor.json`, finding suppression with restore, and scan-to-scan diffs
-- Optional BYOK AI advisor (OpenAI/Anthropic) for per-finding suggestions and report action plans; keys are encrypted and write-only, only finding metadata/report summaries are sent, and AI never changes scores or findings
-- Markdown, JSON, and SARIF 2.1.0 report export (SARIF for GitHub code scanning)
-- Optional public SVG score badge at `GET /api/badge/[projectId]` (public repositories only; exposes only the latest completed overall score, or `n/a`; copy the Markdown snippet from the export menu)
-- Pull request checks: signature-verified GitHub webhook (`POST /api/github/webhook`) analyzes PR head commits and posts an `arbor/code-health` commit status (fails when the PR adds critical findings compared with the latest default-branch report); switched on per project in the Settings tab
-- Scheduled re-scans: daily or weekly schedule per project, dispatched by the existing `/api/worker/process` cron worker when due
-- Local CLI (`npm run arbor -- [path]`) over the pure engine (no DB, network, OSV.dev, or AI) and a composite GitHub Action (`action.yml`) that uploads SARIF and can fail on critical or warning findings
-- Security roll-up across projects on the dashboard, with file and line
-- Copyable AI fix prompts per finding, per filtered list, and per blocked pull request (clipboard only)
-- Pull requests tab: merge blockers, checks and workflow runs, with merge, update-branch, and re-run-failed-jobs actions; findings can be filed as GitHub issues (security findings are refused on public repositories)
-- Database-backed analysis queue: requests start a scan right after the response (`after()`), and `GET /api/worker/process` drains what is left; the report page shows step-by-step progress
+## What Arbor does
 
-## Local Setup
+- **Maps your architecture.** See which modules import each other, and find circular dependencies.
+- **Scores code health.** Six scores cover architecture, technical debt, performance, documentation, security and design system.
+- **Finds security problems.** It looks for committed secrets, unsafe `eval`, shell and SQL calls, disabled TLS checks and vulnerable npm packages.
+- **Finds technical debt.** It reports dead exports, unused dependencies, `any` types, and complex files that change often.
+- **Checks pull requests.** Arbor posts a commit status that fails when a pull request adds critical findings.
+- **Helps you clear pull requests.** See what blocks each one, then merge it, update its branch or re-run failed jobs.
 
-1. Copy `.env.example` to `.env` and fill in `DATABASE_URL`, `NEXTAUTH_SECRET`, `ENCRYPTION_SECRET`, and (optionally) `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`. Set `GITHUB_CLIENT_ID`/`SECRET` for GitHub sign-in with callback URL `http://localhost:3000/api/auth/callback/github`. A GitHub App is recommended: see [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md).
-2. Install and configure:
+The same code and rules always give the same results, because no AI takes part in the analysis. Only vulnerability results can change, as new advisories are published.
 
-   ```bash
-   npm install
-   npm run db:push
-   npm run dev
-   ```
+## Supported languages
 
-3. Scans requested in the app start on their own. To drain the queue by hand or run scheduled re-scans, call the processor with the `CRON_SECRET` bearer token:
+| Language | Analysis |
+| --- | --- |
+| JavaScript, TypeScript (including React and Next.js) | Full syntax tree (AST) analysis with Babel |
+| Python, Go | Structure: imports, functions, complexity, environment variables and log calls |
+| Others | Counted and reported as not analyzed |
 
-   ```bash
-   curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/worker/process
-   ```
+## What happens to your code
 
-   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. Each processor run also enqueues projects whose scheduled re-scan is due. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score, and `n/a` for private repositories). On Vercel, `scripts/bundle-git.sh` ships Git with the API routes because functions have none. PR checks require `GITHUB_WEBHOOK_SECRET` on the server and the GitHub App installed on the repository (with an OAuth App: a token with admin access, to create a repository webhook). Public share links are opt-in per report snapshot and can be revoked from the report at any time (the project owner remains hidden and no source files are included).
+- Arbor clones the repository into a temporary folder and deletes it after the scan. Reports keep scores, module links and findings, not your source files.
+- Projects and reports are private to the account that connected them.
+- Package names and versions go to [OSV.dev](https://osv.dev) to look up known vulnerabilities. Your source code does not.
+- With a GitHub App, you choose which repositories Arbor can reach.
 
-## Scripts
+## More features
 
-- `npm run typecheck` — `tsc --noEmit`
-- `npm run lint` — ESLint (zero warnings)
-- `npm run test` — Vitest unit tests
-- `npm run analyze:local -- <dir>` - run the pure analysis engine against a local directory without a database or OSV.dev lookup
-- `npm run arbor -- [analyze] [path] [options]` - local CLI: `--format pretty|json|sarif|markdown`, `--out <file>`, `--fail-on none|warning|critical` (exit 1 on threshold breach, 2 on usage error)
-- `npm run build` — Prisma generate + Next.js production build
+- **Export** reports as Markdown, JSON or SARIF 2.1.0 for GitHub code scanning.
+- **Share** a read-only report link, and revoke it at any time.
+- **Show a score badge** in the README of a public repository.
+- **Re-scan** daily or weekly, and compare a scan with the one before it.
+- **Hide findings** you don't agree with, or set rules for a repository in `.arbor.json`.
+- **Copy a prompt** for a finding into your own AI coding tool.
+- **Ask for AI advice** with your own OpenAI or Anthropic key. It is optional, receives finding details and report summaries only, and never changes a score.
 
-## Local CLI and GitHub Action
+## Run Arbor locally
+
+You need Node.js 22.12 or later, Git and a PostgreSQL database.
 
 ```bash
-npm run arbor -- . --format sarif --out arbor.sarif --fail-on critical
+git clone https://github.com/mdadeel/Arbor.git
+cd Arbor
+npm install
+cp .env.example .env
 ```
 
-The CLI runs the same deterministic engine as hosted scans against a local directory. It never calls the network, database, OSV.dev, or AI, so dependency advisories and git hotspots are not computed locally.
+Fill in `DATABASE_URL`, `NEXTAUTH_SECRET` and `ENCRYPTION_SECRET` in `.env`. To sign in, also add GitHub credentials: follow [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md) and use `http://localhost:3000/api/auth/callback/github` as the callback URL. Then create the tables and start the app:
 
-Use the composite action in any repository:
+```bash
+npm run db:push
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000).
+
+## Analyze a folder from the command line
+
+The command-line tool needs no database, account or network connection:
+
+```bash
+npm run arbor -- ../my-project
+npm run arbor -- ../my-project --format sarif --out arbor.sarif --fail-on critical
+```
+
+| Option | Values |
+| --- | --- |
+| `--format` | `pretty`, `json`, `sarif`, `markdown` |
+| `--out` | A file to write the report to |
+| `--fail-on` | `none`, `warning`, `critical` |
+
+It exits with 1 when findings reach the `--fail-on` level, and 2 for a wrong option. Vulnerable packages and frequently changed files are only checked in the web app.
+
+## Use Arbor in GitHub Actions
+
+Add Arbor to a workflow to check code health on every push and send findings to GitHub code scanning:
 
 ```yaml
-- uses: actions/checkout@v4
-- uses: <owner>/arbor@main
-  with:
-    path: '.'
-    fail-on: critical      # none | warning | critical
-    upload-sarif: 'true'   # requires security-events: write permission
+name: Code health
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  arbor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mdadeel/Arbor@main
+        with:
+          fail-on: critical
 ```
 
-The action writes a SARIF report, uploads it with `github/codeql-action/upload-sarif` (upload runs before the threshold check), and exposes `sarif-file` and `exit-code` outputs.
+Inputs are `path` (default `.`), `fail-on` (`none`, `warning` or `critical`) and `upload-sarif` (default `true`). Outputs are `sarif-file` and `exit-code`.
 
-## Deployment
+## Host Arbor yourself
 
-- **Vercel:** set `DATABASE_URL`, `NEXTAUTH_SECRET`, `ENCRYPTION_SECRET`, `NEXTAUTH_URL`, `APP_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_SLUG`, `CRON_SECRET`, and (for PR checks) `GITHUB_WEBHOOK_SECRET`; run `npx prisma db push` against a new database once. To upgrade an existing one, run the SQL files in `prisma/` instead.
-- **Docker Compose:** `cp .env.example .env && docker compose up -d --build` starts PostgreSQL, applies the Prisma schema, runs the app, and schedules the processor every 60 seconds (no Redis required).
+### Docker Compose
 
-## Environment Variables
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
 
-Validated in `src/lib/env.ts`:
+This starts PostgreSQL, creates the tables, runs the app and processes scans every 60 seconds.
+
+### Vercel
+
+1. Set `DATABASE_URL`, `NEXTAUTH_SECRET`, `ENCRYPTION_SECRET`, `NEXTAUTH_URL`, `APP_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_APP_SLUG` and `CRON_SECRET`. Add `GITHUB_WEBHOOK_SECRET` for pull request checks.
+2. For a new database, run `npx prisma db push` once. To upgrade an existing one, run the SQL files in `prisma/` instead.
+3. Deploy. The build adds Git to the API routes with `scripts/bundle-git.sh`, because Vercel functions don't include it.
+
+### Scheduled scans and pull request checks
+
+- Scans start on their own. `GET /api/worker/process` clears anything left in the queue and starts scheduled re-scans. It needs the `CRON_SECRET` bearer token. `vercel.json` calls it daily, and `.github/workflows/analysis-cron.yml` every 5 minutes.
+- Pull request checks need `GITHUB_WEBHOOK_SECRET` and the GitHub App installed on the repository. Turn them on in a project's Settings tab.
+- `GET /api/health` reports whether the database is reachable.
+
+## Environment variables
+
+Checked at startup in `src/lib/env.ts`:
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
@@ -107,3 +150,41 @@ Validated in `src/lib/env.ts`:
 | `MAX_FILE_SIZE_KB` | no | `100` | Per-file size limit |
 | `MAX_PARSE_FILES` | no | `2500` | Parsed file limit |
 | `ANALYSIS_TIMEOUT_MS` | no | `300000` | Analysis timeout |
+
+## Frequently asked questions
+
+### Does Arbor use AI to analyze code?
+
+No. It uses syntax tree parsing and fixed rules. The optional AI advisor only suggests fixes.
+
+### Can Arbor analyze private repositories?
+
+Yes. Reports stay private to your account, and private repositories never show a score on a public badge.
+
+### Is Arbor free to use?
+
+The code is open source under the AGPL-3.0 license, so you can run it yourself.
+
+### How is the code health score calculated?
+
+The overall score combines up to six scores from 0 to 100. Projects without UI components have no design system score. The [checks page](https://arborgit.vercel.app/checks) explains every rule.
+
+## Built with
+
+Next.js 15, React 18, TypeScript, Tailwind CSS, tRPC, PostgreSQL with Prisma, NextAuth.js, Babel and React Flow.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Before you open a pull request, run:
+
+```bash
+npm run typecheck
+npm run lint
+npm run test
+```
+
+Report security problems as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## License
+
+[GNU Affero General Public License v3.0](LICENSE)
