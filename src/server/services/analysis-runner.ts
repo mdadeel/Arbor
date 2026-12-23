@@ -1,29 +1,24 @@
-// Shared repository-analysis pipeline used by BOTH processors:
-// the BullMQ worker (self-hosted) and the serverless cron route (Vercel).
-// Processor-specific concerns stay outside: BullMQ jobs/progress in the worker,
-// HTTP responses in the route. This module owns claiming, cloning, analyzing,
-// persistence and failure classification so the two paths cannot diverge again.
+// Repository-analysis pipeline used by the serverless cron processor.
+// Owns claiming, cloning, analyzing, persistence and failure classification.
 import fs from 'node:fs'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { env } from '@/lib/env'
 import { ANALYSIS_VERSION, runAnalysis } from '@/server/analysis'
+import { filterStoredFindings, filterSuppressedFindings } from '@/lib/finding-suppression'
 import { AnalysisLimitError } from '@/server/analysis/walk'
+import { applyAdvisories } from '@/server/analysis/score'
 import { analysisOptionsFromEnv } from '@/server/analysis/options'
 import { cloneRepo, repoDirFor } from '@/server/services/clone'
 import { resolveGitHubToken } from '@/server/services/github'
-import {
-  startPullRequestCheck,
-  completePullRequestCheck,
-  failPullRequestAnalysis,
-} from '@/server/services/pull-request-checks'
-import { notifyAnalysisCompleted } from '@/server/services/notifications'
-import { analyzeDependencies } from '@/server/analysis/dependencies'
-import { analyzeHotspots } from '@/server/analysis/hotspots'
-import { analyzeOwnership } from '@/server/analysis/ownership'
-import { dependencyAdvisoryFindings, scoreWithDependencyRisk } from '@/server/analysis/supply-chain'
-import { applyPolicyPacks, POLICY_PACKS } from '@/server/analysis/policies'
-import { getEffectiveProjectPolicySettings } from '@/server/services/policy'
+import { OSV_TIMEOUT_MS, scanDependencyVulnerabilities } from '@/server/services/dependency-scan'
+import { GIT_CHURN_TIMEOUT_MS, collectGitChurn } from '@/server/services/git-churn'
+import type { Finding } from '@/server/analysis/types'
+import { enrichFinding } from '@/server/analysis/finding-guidance'
+import { buildHotspots, hotspotFinding } from '@/lib/hotspots'
+import type { ScanStep } from '@/lib/scan-progress'
+import { evaluatePullRequestCheck } from '@/lib/workflow'
+import { publishPullRequestStatus } from '@/server/services/pull-request-checks'
 
 export type AnalysisErrorCode =
   | 'ANALYSIS_TIMEOUT'
@@ -36,28 +31,25 @@ export type AnalysisErrorCode =
 
 export type AnalysisRunOutcome =
   | { status: 'completed'; analysisId: string; durationMs: number }
-  /** PR closed before the run; row marked failed. */
-  | { status: 'skipped'; analysisId: string; reason: string }
   /** Another processor claimed the row between selection and claim. */
   | { status: 'contended' }
-// Failures are recorded by this module and then rethrown, so the BullMQ
-// worker's `failed` handler keeps control of retry semantics.
 
 const ANALYZE_SELECT = {
   id: true,
   projectId: true,
   branch: true,
   status: true,
+  pullRequestNumber: true,
   requestedCommitSha: true,
-  pullRequestAnalysis: { select: { number: true, status: true } },
   project: {
     select: {
       id: true,
       userId: true,
-      workspaceId: true,
-      githubAccountId: true,
+      slug: true,
       repoUrl: true,
       repoFullName: true,
+      repoPrivate: true,
+      suppressions: { select: { ruleId: true, file: true } },
     },
   },
 } satisfies Prisma.AnalysisSelect
@@ -84,16 +76,20 @@ export function classifyAnalysisError(error: unknown): { code: AnalysisErrorCode
     if (code === 'ANALYSIS_LIMIT') return { code, message }
     return { code: 'ANALYSIS_TIMEOUT', message }
   }
-  if (/\b404\b|not found/i.test(message) && /repositor|branch|repo\b/i.test(message)) {
+  // Git asks for a login both when a repository is private and when it does not exist.
+  if (/could not read username/i.test(message)) {
+    return { code: 'REPO_NOT_FOUND', message: 'GitHub has no such repository, or Arbor has no access to it.' }
+  }
+  if (/repository .*not found|repository not found on github|\bHTTP 404\b/i.test(message)) {
     return { code: 'REPO_NOT_FOUND', message }
   }
-  if (/\b401\b|bad credentials|unauthorized|authentication/i.test(message)) {
+  if (/bad credentials|invalid username or token|authentication failed|\bHTTP 401\b|token is invalid or expired|reconnect github/i.test(message)) {
     return { code: 'GITHUB_AUTH', message }
   }
-  if (/\b403\b|rate limit/i.test(message)) {
+  if (/rate limit exceeded|\bHTTP 403\b/i.test(message)) {
     return { code: 'GITHUB_RATE_LIMIT', message }
   }
-  if (/timed? ?out/i.test(message)) {
+  if (/timed out|\btimeout\b/i.test(message)) {
     return { code: 'ANALYSIS_TIMEOUT', message }
   }
   return { code: 'ANALYSIS_INTERNAL', message }
@@ -103,6 +99,24 @@ export function formatAnalysisError(code: AnalysisErrorCode, message: string): s
   return message.startsWith(`${code}:`) ? message : `${code}: ${message}`
 }
 
+/** Record the running step, which the progress bar reads until the report replaces it. */
+async function recordStep(analysisId: string, step: ScanStep, data: Prisma.AnalysisUpdateManyMutationInput = {}) {
+  await prisma.analysis.updateMany({
+    where: { id: analysisId, status: { in: ['cloning', 'analyzing'] } },
+    data: { ...data, metrics: { progress: { step } } },
+  })
+}
+
+/** Findings of the newest default-branch report, so a PR is judged on what it adds. */
+async function baselineFindings(projectId: string, suppressions: readonly { ruleId: string; file: string }[]) {
+  const baseline = await prisma.analysis.findFirst({
+    where: { projectId, status: 'completed', pullRequestNumber: null },
+    orderBy: { createdAt: 'desc' },
+    select: { findings: true },
+  })
+  return baseline ? filterStoredFindings<Finding>(baseline.findings, suppressions) : null
+}
+
 /**
  * Claim and process one repository analysis. `deadlineMs` is an optional wall
  * clock cap (serverless invocation budget); the per-analysis timeout
@@ -110,9 +124,9 @@ export function formatAnalysisError(code: AnalysisErrorCode, message: string): s
  */
 export async function processRepositoryAnalysis(
   analysisId: string,
-  options: { deadlineMs?: number; onProgress?: (progress: number) => Promise<void> } = {}
+  options: { deadlineMs?: number } = {}
 ): Promise<AnalysisRunOutcome> {
-  const { deadlineMs, onProgress } = options
+  const { deadlineMs } = options
   const analysis = await prisma.analysis.findUnique({
     where: { id: analysisId },
     select: ANALYZE_SELECT,
@@ -120,17 +134,9 @@ export async function processRepositoryAnalysis(
   if (!analysis) {
     throw new Error(`Analysis ${analysisId} was not found.`)
   }
-  if (analysis.pullRequestAnalysis?.status === 'closed') {
-    const reason = 'Pull request was closed before analysis started.'
-    await prisma.analysis.updateMany({
-      where: { id: analysisId, status: 'queued' },
-      data: { status: 'failed', errorMessage: reason, completedAt: new Date() },
-    })
-    return { status: 'skipped', analysisId, reason }
-  }
 
-  // The cron route and BullMQ worker share the database. An atomic state
-  // transition prevents both processors from cloning/analyzing the same job.
+  // Overlapping cron invocations share the database. An atomic state
+  // transition prevents two processors from cloning/analyzing the same job.
   const claim = await prisma.analysis.updateMany({
     where: { id: analysisId, status: 'queued' },
     data: { status: 'cloning', startedAt: new Date(), errorMessage: null, completedAt: null },
@@ -142,37 +148,31 @@ export async function processRepositoryAnalysis(
   const repoDir = repoDirFor(analysisId)
 
   try {
-    await onProgress?.(10)
+    await recordStep(analysisId, 'access')
     let token: string | null = null
     try {
-      token = (await resolveGitHubToken(project.userId, project.githubAccountId)).token
+      token = (await resolveGitHubToken(project.userId)).token
     } catch (error) {
-      // A stored token that fails to decrypt almost always means this
-      // processor's ENCRYPTION_SECRET differs from the app that stored it.
-      // Public repositories remain analyzable anonymously, so warn and continue.
+      // Either renewal failed or, when decryption fails, this processor's ENCRYPTION_SECRET
+      // differs from the app that stored the token. Public repositories need no token.
+      if (project.repoPrivate) throw error
       console.warn(
-        `[analysis-runner] Could not decrypt the stored GitHub token for project ${project.id} (check ENCRYPTION_SECRET on this processor):`,
+        `[analysis-runner] No usable GitHub token for project ${project.id} (check ENCRYPTION_SECRET on this processor):`,
         error instanceof Error ? error.message : 'unknown error'
       )
     }
-    if (analysis.pullRequestAnalysis) await startPullRequestCheck(analysisId)
-    await onProgress?.(25)
+    await recordStep(analysisId, 'clone')
 
-    const { sha, gitChurn } = await cloneRepo({
+    const { sha } = await cloneRepo({
       repoUrl: project.repoUrl,
       repoFullName: project.repoFullName,
       branch: analysis.branch,
       destination: repoDir,
       token: token ?? undefined,
-      requestedCommitSha: analysis.requestedCommitSha ?? undefined,
-      pullRequestNumber: analysis.pullRequestAnalysis?.number,
+      pullRequestNumber: analysis.pullRequestNumber ?? undefined,
     })
 
-    await prisma.analysis.updateMany({
-      where: { id: analysisId, status: 'cloning' },
-      data: { status: 'analyzing', commitSha: sha },
-    })
-    await onProgress?.(55)
+    await recordStep(analysisId, 'code', { status: 'analyzing', commitSha: sha })
 
     const budgetMs = Math.min(
       env.ANALYSIS_TIMEOUT_MS - (Date.now() - started),
@@ -182,37 +182,39 @@ export async function processRepositoryAnalysis(
       throw new AnalysisLimitError('Analysis timed out while the repository was being cloned.', 'ANALYSIS_TIMEOUT')
     }
     const report = runAnalysis(repoDir, analysisOptionsFromEnv(budgetMs))
-    const [supplyChain, policySettings, hotspots, ownership] = await Promise.all([
-      analyzeDependencies(repoDir),
-      getEffectiveProjectPolicySettings(project.id, project.workspaceId),
-      analyzeHotspots(repoDir, report.metrics.fileComplexities ?? [], gitChurn),
-      analyzeOwnership(repoDir, report.structure, gitChurn),
-    ])
+    await recordStep(analysisId, 'dependencies')
+    // Advisory lookup runs outside the pure engine and is bounded by the remaining
+    // worker budget so a slow/unreachable OSV.dev never fails or stalls a scan.
+    const dependencyBudgetMs =
+      deadlineMs === undefined
+        ? OSV_TIMEOUT_MS
+        : Math.max(0, Math.min(OSV_TIMEOUT_MS, deadlineMs - Date.now() - 1_000))
+    const dependencyFindings = await scanDependencyVulnerabilities(repoDir, { timeoutMs: dependencyBudgetMs })
+    await recordStep(analysisId, 'history')
+    // Git history churn is read locally from the temporary clone (bounded and
+    // best-effort: git failures simply produce no hotspots).
+    const churnBudgetMs =
+      deadlineMs === undefined
+        ? GIT_CHURN_TIMEOUT_MS
+        : Math.max(0, Math.min(GIT_CHURN_TIMEOUT_MS, deadlineMs - Date.now() - 1_000))
+    const churn = await collectGitChurn(repoDir, { timeoutMs: churnBudgetMs })
+    const hotspots = buildHotspots({
+      churn,
+      complexities: report.metrics.fileComplexities ?? [],
+    })
+    const hotspotFindingValue = hotspotFinding(hotspots)
+    const hotspotFindings = hotspotFindingValue ? [enrichFinding(hotspotFindingValue)] : []
+    const findings = filterSuppressedFindings(
+      [...report.findings, ...dependencyFindings, ...hotspotFindings],
+      project.suppressions
+    )
+    const scores = applyAdvisories(report.scores, dependencyFindings)
     const persistedMetrics = {
       ...report.metrics,
       fileComplexities: (report.metrics.fileComplexities ?? []).slice(0, 50),
-      hotspots,
-      ownership,
+      ...(hotspots.length > 0 ? { hotspots } : {}),
     }
-    const advisoryFindings = dependencyAdvisoryFindings(supplyChain.inventory, supplyChain.advisories)
-    const findings = applyPolicyPacks([...report.findings, ...advisoryFindings], policySettings)
-    const visibleFindings = findings.filter((finding) => !finding.policySuppressed)
-    const scores = scoreWithDependencyRisk(report.scores, findings)
-    const settingsByPack = new Map<string, (typeof policySettings)[number]>()
-    for (const setting of policySettings) settingsByPack.set(setting.packKey, setting)
-    const policySnapshot = {
-      schemaVersion: 1,
-      packs: POLICY_PACKS.map((pack) => {
-        const setting = settingsByPack.get(pack.key)
-        return {
-          packKey: pack.key,
-          version: setting?.version ?? pack.version,
-          enabled: setting?.enabled ?? true,
-          overrides: setting?.overrides ?? {},
-        }
-      }),
-    }
-    await onProgress?.(85)
+    await recordStep(analysisId, 'save')
 
     const durationMs = Date.now() - started
     const json = <T,>(value: T): Prisma.InputJsonValue => value as unknown as Prisma.InputJsonValue
@@ -234,51 +236,72 @@ export async function processRepositoryAnalysis(
           techStack: json(report.techStack),
           structure: json(report.structure),
           findings: json(findings),
-          findingsCount: visibleFindings.length,
-          criticalFindingsCount: visibleFindings.filter((finding) => finding.severity === 'critical').length,
+          findingsCount: findings.length,
+          criticalFindingsCount: findings.filter((finding) => finding.severity === 'critical').length,
           dependencyGraph: json(report.importGraph),
           metrics: json(persistedMetrics),
           designSystem: json(report.designSystem),
-          dependencyInventory: json(supplyChain.inventory),
-          dependencyAdvisories: json(supplyChain.advisories),
-          sbom: json(supplyChain.sbom),
-          policySnapshot: json(policySnapshot),
         },
       }),
-      prisma.project.update({
-        where: { id: project.id },
-        data: {
-          detectedStack: json(report.techStack),
-          latestScores: json(scores),
-          lastAnalyzedAt: new Date(),
-        },
-      }),
+      // A pull request is not the project's health: only branch scans update it.
+      ...(analysis.pullRequestNumber == null
+        ? [
+            prisma.project.update({
+              where: { id: project.id },
+              data: {
+                detectedStack: json(report.techStack),
+                latestScores: json(scores),
+                lastAnalyzedAt: new Date(),
+              },
+            }),
+          ]
+        : []),
     ])
 
-    if (analysis.pullRequestAnalysis) {
-      await completePullRequestCheck(analysisId, {
-        findings,
-        overallScore: scores.overall,
-      })
+    if (analysis.pullRequestNumber != null) {
+      // Commit status reporting is advisory and must never fail the analysis.
+      try {
+        const check = evaluatePullRequestCheck({
+          overallScore: scores.overall,
+          findings,
+          baseline: await baselineFindings(project.id, project.suppressions),
+        })
+        await publishPullRequestStatus({
+          userId: project.userId,
+          repoFullName: project.repoFullName,
+          sha: analysis.requestedCommitSha ?? sha,
+          state: check.state,
+          description: check.description,
+          slug: project.slug,
+          analysisId,
+        })
+      } catch {
+        // best effort
+      }
     }
-    await notifyAnalysisCompleted(project.id, analysisId, scores.overall, findings).catch((error) => {
-      console.warn(`[analysis-runner] notification generation failed for ${analysisId}:`, error instanceof Error ? error.message : 'unknown error')
-    })
 
-    await onProgress?.(100)
     return { status: 'completed', analysisId, durationMs }
   } catch (error) {
-    // Record the failure with a structured code, then rethrow so the BullMQ
-    // worker keeps its retry semantics (the `failed` handler decides between
-    // re-queueing and a permanent failure). The cron route catches this throw.
     const { code, message } = classifyAnalysisError(error)
     const stored = formatAnalysisError(code, message)
     await prisma.analysis.updateMany({
       where: { id: analysisId, status: { not: 'completed' } },
       data: { status: 'failed', errorMessage: stored.slice(0, 1000), completedAt: new Date() },
     }).catch(() => {})
-    if (analysis.pullRequestAnalysis) {
-      await failPullRequestAnalysis(analysisId, stored).catch(() => {})
+    if (analysis.pullRequestNumber != null && analysis.requestedCommitSha) {
+      try {
+        await publishPullRequestStatus({
+          userId: project.userId,
+          repoFullName: project.repoFullName,
+          sha: analysis.requestedCommitSha,
+          state: 'error',
+          description: `Arbor analysis failed: ${message}`,
+          slug: project.slug,
+          analysisId,
+        })
+      } catch {
+        // best effort
+      }
     }
     throw error
   } finally {

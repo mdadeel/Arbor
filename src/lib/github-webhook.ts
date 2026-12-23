@@ -1,30 +1,21 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-export const MAX_GITHUB_WEBHOOK_BYTES = 1_000_000
-
-export function verifyGitHubWebhookSignature(
-  body: Uint8Array,
-  signature: string | null,
-  secret: string
+/**
+ * Verifies GitHub's `X-Hub-Signature-256` header against the raw request body.
+ * Returns false when the secret is unset or anything about the header is malformed.
+ */
+export function verifyGitHubSignature(
+  secret: string,
+  payload: string,
+  signatureHeader: string | null | undefined
 ): boolean {
-  if (!secret || !signature || !/^sha256=[a-f0-9]{64}$/i.test(signature)) return false
-
-  const supplied = Buffer.from(signature.slice('sha256='.length), 'hex')
-  const expected = createHmac('sha256', secret).update(body).digest()
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
-}
-
-export function isValidGitHubDeliveryId(value: string | null): value is string {
-  return Boolean(value && value.length <= 100 && /^[a-zA-Z0-9-]+$/.test(value))
-}
-
-export function canReclaimWebhookDelivery(
-  status: string,
-  updatedAt: Date,
-  now = new Date(),
-  processingLeaseMs = 5 * 60_000
-) {
-  if (status === 'queued' || status === 'ignored') return false
-  if (status === 'processing') return updatedAt.getTime() <= now.getTime() - processingLeaseMs
-  return status === 'failed'
+  if (!secret || !signatureHeader) return false
+  if (!signatureHeader.startsWith('sha256=')) return false
+  const provided = signatureHeader.slice('sha256='.length)
+  if (!/^[0-9a-f]{64}$/i.test(provided)) return false
+  const expected = createHmac('sha256', secret).update(payload, 'utf8').digest('hex')
+  const providedBuffer = Buffer.from(provided.toLowerCase(), 'hex')
+  const expectedBuffer = Buffer.from(expected, 'hex')
+  if (providedBuffer.length !== expectedBuffer.length) return false
+  return timingSafeEqual(providedBuffer, expectedBuffer)
 }

@@ -1,17 +1,12 @@
-# Arbor — Self-Hosted Docker Compose
-# Single `Dockerfile` (`arbor-selfhosted:local`) serves migrations, Next.js web app, and BullMQ worker.
-# Canonical quickstart (`.env.example` sets `COMPOSE_PROFILES=postgres,redis` by default):
-#   cp .env.example .env && docker compose up -d --build
-# To bring external managed PostgreSQL and/or Redis, adjust `COMPOSE_PROFILES` in `.env`
-# (`postgres`, `redis`, `postgres,redis`, or empty `""`) and set `DOCKER_DATABASE_URL` / `DOCKER_REDIS_URL`.
+# Arbor - Self-Hosted Docker Compose
+# PostgreSQL + migrations + Next.js app + a small scheduler that calls the
+# idempotent /api/worker/process endpoint (no Redis or resident worker).
+# Quickstart: cp .env.example .env && docker compose up -d --build
 
 services:
   postgres:
     image: postgres:16-alpine
     container_name: arbor-postgres
-    profiles:
-      - postgres
-      - bundled
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-arbor}
@@ -27,24 +22,6 @@ services:
       timeout: 5s
       retries: 5
 
-  redis:
-    image: redis:7-alpine
-    container_name: arbor-redis
-    profiles:
-      - redis
-      - bundled
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   migrate:
     image: arbor-selfhosted:local
     build:
@@ -56,12 +33,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-        required: false
     environment:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://arbor:arbor@postgres:5432/arbor}
-      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-dev-compose-nextauth-placeholder-change-me}
-      ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:-dev-compose-encryption-placeholder-change-me}
 
   app:
     image: arbor-selfhosted:local
@@ -76,15 +49,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-        required: false
-      redis:
-        condition: service_healthy
-        required: false
       migrate:
         condition: service_completed_successfully
     environment:
       DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://arbor:arbor@postgres:5432/arbor}
-      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-dev-compose-nextauth-placeholder-change-me}
       ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:-dev-compose-encryption-placeholder-change-me}
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
@@ -92,17 +60,11 @@ services:
       CRON_SECRET: ${CRON_SECRET:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
-      LEMONSQUEEZY_API_KEY: ${LEMONSQUEEZY_API_KEY:-}
-      LEMONSQUEEZY_STORE_ID: ${LEMONSQUEEZY_STORE_ID:-}
-      LEMONSQUEEZY_TEAMS_VARIANT_ID: ${LEMONSQUEEZY_TEAMS_VARIANT_ID:-}
-      LEMONSQUEEZY_WEBHOOK_SECRET: ${LEMONSQUEEZY_WEBHOOK_SECRET:-}
-      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
-      ADMIN_GITHUB_USERNAMES: ${ADMIN_GITHUB_USERNAMES:-}
-      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      RESEND_API_KEY: ${RESEND_API_KEY:-}
-      EMAIL_FROM: ${EMAIL_FROM:-Arbor Platform <noreply@example.com>}
+      CLONE_BASE_DIR: /tmp/arbor-clones
+    volumes:
+      - app_clones:/tmp/arbor-clones
     healthcheck:
       test:
         [
@@ -114,49 +76,25 @@ services:
       start_period: 20s
       retries: 3
 
-  worker:
-    image: arbor-selfhosted:local
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: arbor-worker
-    command: ["npm", "run", "worker"]
+  scheduler:
+    image: curlimages/curl:8.10.1
+    container_name: arbor-scheduler
     restart: unless-stopped
     depends_on:
-      postgres:
+      app:
         condition: service_healthy
-        required: false
-      redis:
-        condition: service_healthy
-        required: false
-      migrate:
-        condition: service_completed_successfully
     environment:
-      DATABASE_URL: ${DOCKER_DATABASE_URL:-postgresql://arbor:arbor@postgres:5432/arbor}
-      REDIS_URL: ${DOCKER_REDIS_URL:-redis://redis:6379}
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-dev-compose-nextauth-placeholder-change-me}
-      ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:-dev-compose-encryption-placeholder-change-me}
-      APP_URL: ${APP_URL:-http://localhost:3000}
-      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
-      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
-      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
-      CLONE_BASE_DIR: /tmp/arbor-clones
-      CLONE_TIMEOUT: ${CLONE_TIMEOUT:-60}
-      MAX_REPO_SIZE_MB: ${MAX_REPO_SIZE_MB:-500}
-      MAX_FILES: ${MAX_FILES:-5000}
-      MAX_FILE_SIZE_KB: ${MAX_FILE_SIZE_KB:-100}
-      MAX_PARSE_FILES: ${MAX_PARSE_FILES:-2500}
-      ANALYSIS_TIMEOUT_MS: ${ANALYSIS_TIMEOUT_MS:-300000}
-    volumes:
-      - worker_clones:/tmp/arbor-clones
-    healthcheck:
-      test: ["CMD-SHELL", "pgrep -f 'src/worker/index.ts' >/dev/null || exit 1"]
-      interval: 30s
-      timeout: 5s
-      start_period: 15s
-      retries: 3
+      CRON_SECRET: ${CRON_SECRET:-}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          if [ -n "$CRON_SECRET" ]; then
+            curl -fsS --max-time 300 -H "Authorization: Bearer $CRON_SECRET" http://app:3000/api/worker/process >/dev/null || true
+          fi
+          sleep 60
+        done
 
 volumes:
   postgres_data:
-  redis_data:
-  worker_clones:
+  app_clones:

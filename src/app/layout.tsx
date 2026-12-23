@@ -1,8 +1,19 @@
 import type { Metadata } from 'next'
-import { GeistMono } from 'geist/font/mono'
-import { GeistSans } from 'geist/font/sans'
+import localFont from 'next/font/local'
 import './globals.css'
 import { TRPCProvider } from '@/lib/trpc-provider'
+
+// IBM Plex, latin subset. The files live in the repo so a build never depends on Google Fonts.
+const sans = localFont({ src: './fonts/ibm-plex-sans.woff2', weight: '400 700', variable: '--font-sans' })
+const mono = localFont({
+  src: [
+    { path: './fonts/ibm-plex-mono-400.woff2', weight: '400' },
+    { path: './fonts/ibm-plex-mono-500.woff2', weight: '500' },
+    { path: './fonts/ibm-plex-mono-600.woff2', weight: '600' },
+  ],
+  variable: '--font-mono',
+  adjustFontFallback: false,
+})
 
 const appUrl = process.env.APP_URL || 'https://arborgit.vercel.app'
 
@@ -45,7 +56,6 @@ export const metadata: Metadata = {
     title: 'Arbor — Map and Understand Your Codebase',
     description:
       'Explore repository structure, dependency graphs, and health findings with deterministic AST analysis.',
-    creator: '@arborgit',
   },
   robots: {
     index: true,
@@ -80,7 +90,7 @@ const jsonLd = {
       operatingSystem: 'Web',
       applicationCategory: 'DeveloperApplication',
       url: appUrl,
-      sameAs: ['https://github.com/arborgit'],
+      sameAs: ['https://github.com/mdadeel/Arbor'],
       description:
         'Automated architectural analysis and codebase intelligence for developers. AST-based dependency graphs, tech debt detection, and repository health scores.',
       featureList: [
@@ -88,8 +98,11 @@ const jsonLd = {
         'Repository scores across six analysis dimensions',
         'Interactive Dependency Graph Visualizer',
         'Circular Dependency Detection',
-        'Conventional Commits Velocity Pulse',
-        'Dynamic SVG README Shields Badges',
+        'Committed secret and vulnerable npm package detection',
+        'Copyable AI fix prompts for every finding',
+        'Pull request status checks, merge blockers and failed job re-runs',
+        'SARIF, Markdown and JSON export',
+        'SVG score badge for README files',
         'Temporary working copy removed when processing finishes',
       ],
       offers: {
@@ -105,18 +118,18 @@ const jsonLd = {
       name: 'Arbor',
       url: appUrl,
       logo: `${appUrl}/logo.svg`,
-      sameAs: ['https://github.com/arborgit'],
+      sameAs: ['https://github.com/mdadeel/Arbor'],
     },
   ],
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-scroll-behavior="smooth" className={`dark ${GeistSans.variable} ${GeistMono.variable}`} suppressHydrationWarning>
+    <html lang="en" data-scroll-behavior="smooth" className={`dark ${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
         />
       </head>
       <body

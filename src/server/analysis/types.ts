@@ -9,6 +9,14 @@ export type FindingCategory =
   | 'accessibility'
   | 'analysis'
 
+/** A call that runs non-constant text, or a disabled TLS check. */
+export interface UnsafeCall {
+  rule: 'unsafe-eval' | 'unsafe-shell' | 'unsafe-sql' | 'tls-unverified'
+  line: number
+  /** Request data appears directly in the expression. */
+  fromRequest: boolean
+}
+
 export type FindingSeverity = 'info' | 'warning' | 'critical'
 
 export interface Finding {
@@ -26,10 +34,6 @@ export interface Finding {
   /** Heuristic certainty; findings are not proof of a defect or exploit. */
   confidence?: 'high' | 'medium' | 'low'
   ruleId?: string
-  policyPack?: string
-  policyVersion?: string
-  policySuppressed?: boolean
-  fingerprint?: string
   evidence?: string[]
   file?: string
   line?: number
@@ -81,6 +85,8 @@ export interface AnalysisCoverage {
   parseFailedFiles: number
   skippedLargeFiles: number
   unsupportedSourceFiles: number
+  /** Source files in languages the engine cannot AST-parse (Go, Python, Rust, …). */
+  foreignSourceFiles: number
   unreadableSourceFiles: number
   truncated: boolean
   partial: boolean
@@ -97,73 +103,16 @@ export interface FileComplexityEntry {
   functionCount: number
 }
 
-export type HotspotRisk = 'high' | 'medium' | 'low'
-
 export interface HotspotEntry {
-  rank: number
   file: string
-  hotspotScore: number
-  risk: HotspotRisk
-  commits: number
+  /** Commits touching the file in the analyzed history window. */
+  churn: number
   linesChanged: number
-  distinctAuthors: number
-  lastModifiedAt: string | null
   cyclomaticComplexity: number
-  functionCount: number
   loc: number
-}
-
-export interface HotspotReport {
-  commitsAnalyzed: number
-  windowDays: number
-  filesWithChurn: number
-  highRiskCount: number
-  entries: HotspotEntry[]
-}
-
-export type BusFactorRisk = 'high' | 'medium' | 'low' | 'unknown'
-
-export interface DirectoryOwnerShare {
-  /** Valid GitHub CODEOWNERS identifier (`@username` or `email@domain`). */
-  codeowner: string
-  displayName: string
-  email: string
-  commits: number
-  linesChanged: number
-  /** Percentage share (0–100) of weighted ownership in this scope. */
-  sharePercent: number
-  lastCommitAt: string | null
-}
-
-export interface DirectoryOwnershipEntry {
-  /** Top-level directory name (e.g. `src`, `prisma`, or `(root)` for flat repos). */
-  directory: string
-  /** GitHub CODEOWNERS path pattern (e.g. `/src/` or `*`). */
-  pattern: string
-  fileCount: number
-  commits: number
-  linesChanged: number
-  contributorCount: number
-  /** Minimum contributors accounting for >= 50% of weighted ownership (0 if no commits). */
-  busFactor: number
-  risk: BusFactorRisk
-  owners: DirectoryOwnerShare[]
-  /** Suggested CODEOWNERS identifiers (1–3 primary/co-owners) for this directory. */
-  suggestedOwners: string[]
-}
-
-export interface OwnershipReport {
-  commitsAnalyzed: number
-  windowDays: number
-  totalContributors: number
-  overallBusFactor: number
-  overallRisk: BusFactorRisk
-  /** Existing CODEOWNERS path in repository if present (e.g. `.github/CODEOWNERS`), else null. */
-  existingCodeownersPath: string | null
-  defaultOwners: string[]
-  directories: DirectoryOwnershipEntry[]
-  /** Complete, copy-ready `.github/CODEOWNERS` file content derived from commit history. */
-  suggestedCodeowners: string
+  /** churn × cyclomaticComplexity. */
+  score: number
+  tier: 'high' | 'medium' | 'low'
 }
 
 export interface AnalysisMetrics {
@@ -188,8 +137,7 @@ export interface AnalysisMetrics {
   commentRatio: number
   sourceEnvVars: string[]
   fileComplexities?: FileComplexityEntry[]
-  hotspots?: HotspotReport
-  ownership?: OwnershipReport
+  hotspots?: HotspotEntry[]
 }
 
 export interface DesignSystemAudit {
@@ -205,14 +153,17 @@ export interface DesignSystemAudit {
   variantComponents: number
 }
 
+/** `null` means the dimension had no evidence to score, not that it scored zero. */
+export type ScoreValue = number | null
+
 export interface Scores {
-  architecture: number
-  techDebt: number
-  performance: number
-  documentation: number
-  security: number
-  designSystem: number
-  overall: number
+  architecture: ScoreValue
+  techDebt: ScoreValue
+  performance: ScoreValue
+  documentation: ScoreValue
+  security: ScoreValue
+  designSystem: ScoreValue
+  overall: ScoreValue
 }
 
 export interface AnalysisReport {

@@ -5,29 +5,24 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   AlertCircle,
-  ArrowLeft,
-  CheckCircle2,
   ExternalLink,
   Eye,
   EyeOff,
-  GitBranch,
-  GitFork,
   Github,
   Key,
   Loader2,
+  Lock,
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
-  User,
 } from 'lucide-react'
 import { signIn } from 'next-auth/react'
 import { trpc } from '@/lib/trpc'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Notice } from '@/components/ui/notice'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Select,
@@ -66,6 +61,10 @@ export default function NewProjectPage() {
     { accountId: activeAccountId },
     { enabled: Boolean(accounts.data && accounts.data.length > 0) }
   )
+
+  const installUrl = trpc.github.installUrl.useQuery().data
+
+  const connected = trpc.project.list.useQuery().data
 
   const create = trpc.project.create.useMutation({
     onSuccess: (project) => router.push(`/projects/${project.slug}`),
@@ -147,25 +146,14 @@ export default function NewProjectPage() {
     <div className="space-y-6 max-w-4xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
-          <Link
-            href="/projects"
-            className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Projects</span>
-          </Link>
-          <h1 className="font-display text-xl font-semibold tracking-tight">
-            Connect a Repository
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Select a GitHub repository to add to your Arbor workspace for automated audits.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-tight">Add project</h1>
+          <p className="text-sm text-muted-foreground">Pick a repository. You start the first scan yourself.</p>
         </div>
 
         {/* Account Selector */}
         {accounts.data && accounts.data.length > 0 && (
           <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground font-mono whitespace-nowrap">Account:</span>
+            <span className="text-sm text-muted-foreground">Account</span>
             <Select
               value={activeAccountId ?? ''}
               onValueChange={(val) => {
@@ -176,13 +164,13 @@ export default function NewProjectPage() {
                 }
               }}
             >
-              <SelectTrigger className="h-8 text-xs font-mono w-[200px]">
+              <SelectTrigger className="h-8 w-56 text-sm">
                 <SelectValue placeholder="Select account..." />
               </SelectTrigger>
               <SelectContent>
                 {accounts.data.map((acc) => (
-                  <SelectItem key={acc.id} value={acc.id} className="text-xs font-mono">
-                    @{acc.username} {acc.accountName ? `(${acc.accountName})` : ''} {acc.isDefault ? '★' : ''}
+                  <SelectItem key={acc.id} value={acc.id} className="text-sm">
+                    @{acc.username} {acc.accountName ? `(${acc.accountName})` : ''} {acc.isDefault ? '(default)' : ''}
                   </SelectItem>
                 ))}
                 <SelectItem value="__add_new__" className="text-xs text-primary font-medium">
@@ -200,17 +188,17 @@ export default function NewProjectPage() {
           <DialogHeader>
             <DialogTitle className="text-sm font-semibold flex items-center gap-2">
               <Key className="h-4 w-4 text-primary" />
-              Connect GitHub Account
+              Add a GitHub account
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Enter a GitHub Personal Access Token (PAT) with repository permissions.
+              Paste a personal access token that can read your repositories.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleQuickConnectSubmit} className="space-y-4 pt-2">
             <div className="space-y-1.5">
               <Label htmlFor="quickAccountLabel" className="text-xs font-medium">
-                Account Label (Optional)
+                Name (optional)
               </Label>
               <Input
                 id="quickAccountLabel"
@@ -223,7 +211,7 @@ export default function NewProjectPage() {
 
             <div className="space-y-1.5">
               <Label htmlFor="quickPatToken" className="text-xs font-medium">
-                Personal Access Token (PAT)
+                Personal access token
               </Label>
               <div className="relative">
                 <Input
@@ -244,7 +232,7 @@ export default function NewProjectPage() {
               </div>
               <p className="text-[11px] text-muted-foreground">
                 Requires <code className="font-mono text-[10px]">repo</code> and{' '}
-                <code className="font-mono text-[10px]">read:user</code> scopes. Encrypted with AES-256-GCM.
+                <code className="font-mono text-[10px]">read:user</code> scopes. Stored encrypted.
               </p>
             </div>
 
@@ -285,7 +273,7 @@ export default function NewProjectPage() {
                 className="text-xs h-8 gap-1.5"
               >
                 {addAccountMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Validate & Connect
+                Add account
               </Button>
             </DialogFooter>
           </form>
@@ -298,48 +286,61 @@ export default function NewProjectPage() {
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search repositories by name..."
+            placeholder="Search by name…"
             className="h-9 pl-9 text-xs"
           />
         </div>
 
-        {repos.data && (
-          <span className="text-xs text-muted-foreground font-mono">
-            {filtered.length} of {reposData.length} repos
-            {activeAccount ? ` (@${activeAccount.username})` : ''}
-          </span>
-        )}
+        <div className="flex items-center gap-3">
+          {repos.data && (
+            <span className="text-xs text-muted-foreground ">
+              {filtered.length} of {reposData.length} repositories
+            </span>
+          )}
+          {installUrl && activeAccount?.tokenType === 'app' && !repos.data?.needsInstall && (
+            <Button asChild size="sm" variant="outline" className="text-xs h-8 gap-1.5">
+              <a href={installUrl}>
+                <Plus className="h-3.5 w-3.5" />
+                Choose repositories
+              </a>
+            </Button>
+          )}
+        </div>
       </div>
 
-      {error && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-          {error}
-        </div>
-      )}
+      {error && <Notice tone="error">{error}</Notice>}
 
       {/* Public Repositories Fallback Banner */}
       {isPublicFallback && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+        <div className="flex flex-col justify-between gap-3 border-l-2 border-amber-500 py-1 pl-3 text-sm sm:flex-row sm:items-center">
+          <div>
             <div className="space-y-0.5">
-              <p className="font-semibold text-foreground">Showing Public Repositories</p>
-              <p className="text-xs text-muted-foreground leading-relaxed">
+              <p className="font-semibold text-foreground">Showing public repositories only</p>
+              <p className="text-muted-foreground">
                 {warningMessage ??
                   'Your GitHub token is expired or invalid. Showing your public repositories. Reconnect your GitHub account to access private repositories.'}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-            <Button
-              size="sm"
-              variant="default"
-              onClick={() => signIn('github', { callbackUrl: '/projects/new' })}
-              className="text-xs h-8 gap-1.5"
-            >
-              <Github className="h-3.5 w-3.5" />
-              Reconnect GitHub
-            </Button>
+            {installUrl && repos.data?.needsInstall ? (
+              <Button asChild size="sm" className="text-xs h-8 gap-1.5">
+                <a href={installUrl}>
+                  <Github className="h-3.5 w-3.5" />
+                  Choose repositories
+                </a>
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="default"
+                onClick={() => signIn('github', { callbackUrl: '/projects/new' })}
+                className="text-xs h-8 gap-1.5"
+              >
+                <Github className="h-3.5 w-3.5" />
+                Reconnect GitHub
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -347,7 +348,7 @@ export default function NewProjectPage() {
               className="text-xs h-8 gap-1.5"
             >
               <Key className="h-3.5 w-3.5" />
-              Add PAT
+              Use a token
             </Button>
           </div>
         </div>
@@ -361,9 +362,9 @@ export default function NewProjectPage() {
               <Github className="h-5 w-5 text-muted-foreground" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-foreground">No GitHub Account Connected</p>
+              <p className="text-sm font-semibold text-foreground">No GitHub account connected</p>
               <p className="text-xs text-muted-foreground max-w-md mx-auto mt-1">
-                Please connect your GitHub account using a Personal Access Token or re-authenticate via OAuth.
+                Sign in with GitHub again, or use a personal access token.
               </p>
             </div>
             <div className="flex items-center justify-center gap-2 pt-1">
@@ -382,11 +383,11 @@ export default function NewProjectPage() {
                 className="text-xs h-8 gap-1.5"
               >
                 <Key className="h-3.5 w-3.5" />
-                Connect with Token
+                Use a token
               </Button>
               <Link href="/settings">
                 <Button size="sm" variant="outline" className="text-xs h-8">
-                  Open Settings
+                  Open settings
                 </Button>
               </Link>
             </div>
@@ -405,14 +406,14 @@ export default function NewProjectPage() {
 
       {/* Repos Error / Token Expired State */}
       {repos.isError && (
-        <Card className="border-destructive/40 bg-destructive/5">
+        <Card>
           <CardContent className="py-8 text-center space-y-3">
             <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
               <AlertCircle className="h-5 w-5" />
             </div>
             <div className="space-y-1">
               <p className="text-sm font-semibold text-foreground">
-                Unable to Fetch Repositories
+                Your repositories could not be loaded
               </p>
               <p className="text-xs text-muted-foreground max-w-md mx-auto">
                 {repos.error?.message ?? 'GitHub token is expired, invalid, or permissions are insufficient.'}
@@ -434,11 +435,11 @@ export default function NewProjectPage() {
                 className="text-xs h-8 gap-1.5"
               >
                 <Key className="h-3.5 w-3.5" />
-                Update Access Token
+                Use a token
               </Button>
               <Link href="/settings">
                 <Button size="sm" variant="outline" className="text-xs h-8">
-                  Manage in Settings
+                  Open settings
                 </Button>
               </Link>
               <Button
@@ -458,62 +459,48 @@ export default function NewProjectPage() {
       {/* Empty Filter State */}
       {repos.data && filtered.length === 0 && (
         <div className="py-12 text-center text-xs text-muted-foreground">
-          No repositories found matching &quot;{query}&quot;.
+          {query ? <>No repositories found matching &quot;{query}&quot;.</> : 'No repositories to show yet.'}
         </div>
       )}
 
       {/* Repositories List */}
-      <div className="space-y-2">
+      <ul className="divide-y divide-border/70 border-y border-border/70">
         {filtered.map((repo) => {
+          const existing = connected?.find((project) => project.repoFullName === repo.fullName)
           const isPending = create.isPending && selectedRepoId === repo.id
-
           return (
-            <Card
-              key={repo.id}
-              className="border-border/80 transition-colors hover:border-border hover:bg-card/70"
-            >
-              <CardHeader className="flex-row items-center justify-between space-y-0 p-3.5">
-                <div className="min-w-0 pr-4">
-                  <CardTitle className="flex items-center gap-2 text-xs font-semibold">
-                    <GitFork className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-mono">{repo.fullName}</span>
-                    {repo.private && (
-                      <Badge variant="outline" className="text-[10px] gap-1 py-0 h-4 font-normal">
-                        <ShieldCheck className="h-2.5 w-2.5" />
-                        Private
-                      </Badge>
-                    )}
-                  </CardTitle>
-                  {repo.description && (
-                    <p className="mt-1 truncate text-xs text-muted-foreground">{repo.description}</p>
-                  )}
-                  <div className="mt-1.5 flex items-center gap-3 text-[11px] text-muted-foreground font-mono">
-                    {repo.language && <span>{repo.language}</span>}
-                    <span className="flex items-center gap-1">
-                      <GitBranch className="h-3 w-3" />
-                      {repo.defaultBranch}
-                    </span>
-                  </div>
-                </div>
-
+            <li key={repo.id} className="flex items-center justify-between gap-4 py-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-sm font-medium">
+                  <span className="truncate">{repo.fullName}</span>
+                  {repo.private && <Lock className="size-3 shrink-0 text-muted-foreground" aria-label="Private" />}
+                </p>
+                <p className="truncate text-sm text-muted-foreground">
+                  {[repo.language, repo.description].filter(Boolean).join('. ') || `Default branch ${repo.defaultBranch}`}
+                </p>
+              </div>
+              {existing ? (
+                <Button asChild variant="ghost" size="sm">
+                  <Link href={`/projects/${existing.slug}`} aria-label={`Open ${repo.fullName}`}>
+                    Open
+                  </Link>
+                </Button>
+              ) : (
                 <Button
+                  variant="outline"
                   size="sm"
                   disabled={create.isPending}
                   onClick={() => addRepo(repo)}
-                  className="h-8 shrink-0 text-xs gap-1.5 px-3"
+                  aria-label={`Add ${repo.fullName}`}
                 >
-                  {isPending ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="h-3.5 w-3.5" />
-                  )}
-                  <span>Connect</span>
+                  {isPending && <Loader2 className="animate-spin" aria-hidden="true" />}
+                  {isPending ? 'Adding…' : 'Add'}
                 </Button>
-              </CardHeader>
-            </Card>
+              )}
+            </li>
           )
         })}
-      </div>
+      </ul>
     </div>
   )
 }

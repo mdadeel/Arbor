@@ -4,134 +4,102 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     project: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     analysis: { findFirst: vi.fn(), findMany: vi.fn() },
-    workspaceMember: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
+    findingSuppression: { findMany: vi.fn() },
   },
 }))
 
 import { prisma } from '@/lib/prisma'
-import { appCache } from './admin-cache'
 import { createProject, listProjects, getProjectBySlug } from './project'
 
-describe('project workspace assignment authorization', () => {
+describe('project service', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    appCache.clearPrefix('projects:')
-    appCache.clearPrefix('project:')
   })
 
   const projectInput = {
-    name: 'Repository',
+    name: 'My Repo',
     repoFullName: 'owner/repo',
-    repoUrl: 'https://github.com/owner/repo.git',
+    repoUrl: 'https://github.com/owner/repo',
     defaultBranch: 'main',
     repoPrivate: false,
-    workspaceId: 'other-workspace',
   }
 
-  it('rejects attaching a project to a workspace without membership', async () => {
-    vi.mocked(prisma.project.findMany).mockResolvedValueOnce([] as any)
-    vi.mocked(prisma.workspaceMember.findUnique).mockResolvedValueOnce(null as any)
-
-    await expect(createProject('user-1', projectInput)).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    expect(prisma.project.create).not.toHaveBeenCalled()
-  })
-
-  it('allows an editor role to create a workspace project', async () => {
-    vi.mocked(prisma.project.findMany).mockResolvedValueOnce([] as any)
-    vi.mocked(prisma.workspaceMember.findUnique).mockResolvedValueOnce({ id: 'member-1', role: 'member' } as any)
-    vi.mocked(prisma.project.create).mockResolvedValueOnce({ id: 'project-1', ...projectInput } as any)
+  it('creates a project owned by the user with a unique slug', async () => {
+    vi.mocked(prisma.project.findMany).mockResolvedValueOnce([{ slug: 'my-repo' }] as any)
+    vi.mocked(prisma.project.create).mockResolvedValueOnce({ id: 'project-1', slug: 'my-repo-2' } as any)
 
     const project = await createProject('user-1', projectInput)
 
     expect(project.id).toBe('project-1')
     expect(prisma.project.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ userId: 'user-1', workspaceId: 'other-workspace' }),
+      data: expect.objectContaining({
+        userId: 'user-1',
+        slug: 'my-repo-2',
+        repoFullName: 'owner/repo',
+      }),
     })
   })
 
-  it('only lists personal projects and current workspace projects', async () => {
-    vi.mocked(prisma.workspaceMember.findMany).mockResolvedValueOnce([] as any)
+  it('lists only active projects owned by the user', async () => {
     vi.mocked(prisma.project.findMany).mockResolvedValueOnce([] as any)
 
-    await listProjects('former-member')
+    await listProjects('user-1')
 
-    expect(prisma.project.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        status: 'active',
-        OR: [{ userId: 'former-member', workspaceId: null }],
-      },
-      include: expect.objectContaining({
-        analyses: {
-          take: 6,
-          orderBy: { createdAt: 'desc' },
-          select: {
-            id: true,
-            status: true,
-            createdAt: true,
-            overallScore: true,
-            findingsCount: true,
-            criticalFindingsCount: true,
-            analysisVersion: true,
-          },
-        },
-      }),
-    }))
+    expect(prisma.project.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 'user-1', status: 'active' },
+        include: expect.objectContaining({
+          _count: { select: { analyses: { where: { pullRequestNumber: null } } } },
+          analyses: expect.objectContaining({ take: 6 }),
+        }),
+      })
+    )
   })
 
-  it('filters cached workspace projects against fresh membership records', async () => {
-    const workspaceProject = { id: 'shared', userId: 'former-member', workspaceId: 'workspace-1' }
-    const personalProject = { id: 'personal', userId: 'former-member', workspaceId: null }
-    appCache.set('projects:former-member:all', [workspaceProject, personalProject], 10_000)
-    vi.mocked(prisma.workspaceMember.findMany).mockResolvedValueOnce([] as any)
+  it('returns null when the user has no project with that slug', async () => {
+    vi.mocked(prisma.project.findFirst).mockResolvedValueOnce(null as any)
 
-    await expect(listProjects('former-member')).resolves.toEqual([personalProject])
-    expect(prisma.project.findMany).not.toHaveBeenCalled()
+    await expect(getProjectBySlug('user-1', 'missing')).resolves.toBeNull()
+    expect(prisma.analysis.findMany).not.toHaveBeenCalled()
   })
 
-  it('bypasses cached project detail when an analysis status changes', async () => {
-    const cached = {
+  it('loads project details, recent analyses and latest completed report', async () => {
+    vi.mocked(prisma.project.findFirst).mockResolvedValueOnce({
       id: 'project-1',
-      analyses: [{ id: 'analysis-1', status: 'queued' }],
-      latestCompletedAnalysis: null,
-    }
-    const freshProject = {
-      id: 'project-1', slug: 'demo', name: 'Demo', repoFullName: 'owner/repo',
-      defaultBranch: 'main', repoPrivate: false, repoUrl: 'https://github.com/owner/repo',
-      description: null, latestScores: null, detectedStack: null, lastAnalyzedAt: null,
-    }
-    const freshAnalysis = {
-      id: 'analysis-1', status: 'analyzing', branch: 'main', commitSha: null,
-      overallScore: null, durationMs: null, errorMessage: null, createdAt: new Date(),
-    }
-    appCache.set('project:user-1:demo', cached, 10_000)
-    vi.mocked(prisma.project.findFirst)
-      .mockResolvedValueOnce({ id: 'project-1' } as any)
-      .mockResolvedValueOnce(freshProject as any)
-    vi.mocked(prisma.analysis.findFirst)
-      .mockResolvedValueOnce({ id: 'analysis-1', status: 'analyzing' } as any)
-      .mockResolvedValueOnce(null as any)
-    vi.mocked(prisma.analysis.findMany).mockResolvedValueOnce([freshAnalysis] as any)
+      slug: 'demo',
+      _count: { analyses: 3 },
+    } as any)
+    vi.mocked(prisma.analysis.findMany).mockResolvedValueOnce([
+      { id: 'analysis-2', status: 'completed' },
+    ] as any)
+    vi.mocked(prisma.analysis.findFirst).mockResolvedValueOnce({
+      id: 'analysis-2',
+      status: 'completed',
+      findings: [
+        { id: 'secret-a', ruleId: 'secret-a', category: 'security', severity: 'critical', title: 'a', detail: 'a', file: 'src/a.ts' },
+        { id: 'other', ruleId: 'other', category: 'techDebt', severity: 'info', title: 'b', detail: 'b' },
+      ],
+    } as any)
+    vi.mocked(prisma.findingSuppression.findMany).mockResolvedValueOnce([
+      { id: 's1', ruleId: 'secret-a', file: '', reason: null, createdAt: new Date() },
+    ] as any)
 
     const project = await getProjectBySlug('user-1', 'demo')
 
-    expect(project?.analyses[0]?.status).toBe('analyzing')
-    expect(prisma.project.findFirst).toHaveBeenCalledTimes(2)
-  })
-
-  it('rechecks current membership before returning a cached project detail', async () => {
-    appCache.set('project:former-member:demo', { id: 'cached-sensitive-project' }, 10_000)
-    vi.mocked(prisma.project.findFirst).mockResolvedValueOnce(null as any)
-
-    await expect(getProjectBySlug('former-member', 'demo')).resolves.toBeNull()
-    expect(prisma.project.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        slug: 'demo',
-        OR: [
-          { userId: 'former-member', workspaceId: null },
-          { workspace: { members: { some: { userId: 'former-member' } } } },
-        ],
-      }),
-      select: { id: true },
-    }))
+    expect(project).toMatchObject({
+      id: 'project-1',
+      analysesCount: 3,
+      latestCompletedAnalysis: { id: 'analysis-2', findings: [{ id: 'other' }] },
+      analyses: [{ id: 'analysis-2' }],
+      suppressions: [{ id: 's1', ruleId: 'secret-a' }],
+    })
+    expect(prisma.project.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: 'user-1', slug: 'demo' } })
+    )
+    expect(prisma.analysis.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { projectId: 'project-1', status: 'completed', pullRequestNumber: null },
+      })
+    )
   })
 })

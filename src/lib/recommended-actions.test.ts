@@ -59,15 +59,6 @@ describe('buildRecommendedActions', () => {
       file: 'src/components/hero.tsx',
       line: 42,
     },
-    {
-      id: 'f-suppressed',
-      title: 'Suppressed critical finding',
-      category: 'security',
-      severity: 'critical',
-      file: 'src/server/index.ts',
-      line: 1,
-      policySuppressed: true,
-    },
   ]
 
   const graph = {
@@ -79,15 +70,12 @@ describe('buildRecommendedActions', () => {
     ] as [string, string][],
   }
 
-  it('excludes suppressed findings and deterministically returns top 5 ranked by severity then blast radius', () => {
+  it('deterministically returns top 5 ranked by severity then blast radius', () => {
     const firstRun = buildRecommendedActions(sampleFindings, { dependencyGraph: graph })
     const secondRun = buildRecommendedActions([...sampleFindings].reverse(), { dependencyGraph: graph })
 
     expect(firstRun).toHaveLength(5)
     expect(firstRun).toEqual(secondRun)
-
-    // Suppressed critical finding must never appear.
-    expect(firstRun.some((item) => item.findingId === 'f-suppressed')).toBe(false)
 
     // Production high-fan-in critical finding outranks test-file critical finding.
     expect(firstRun[0]?.findingId).toBe('f-crit-prod')

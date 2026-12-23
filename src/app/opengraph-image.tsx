@@ -2,12 +2,14 @@ import { ImageResponse } from 'next/og'
 
 export const runtime = 'edge'
 
-export const alt = 'Arbor — Map and Understand Your Codebase'
-export const size = {
-  width: 1200,
-  height: 630,
-}
+export const alt = 'Arbor: see how your codebase fits together'
+export const size = { width: 1200, height: 630 }
 export const contentType = 'image/png'
+
+const NODES = [
+  { label: 'orders', top: 130 },
+  { label: 'billing', top: 390 },
+]
 
 export default async function Image() {
   return new ImageResponse(
@@ -17,166 +19,49 @@ export default async function Image() {
           height: '100%',
           width: '100%',
           display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'flex-start',
-          justifyContent: 'space-between',
-          backgroundColor: '#090a0f',
-          backgroundImage:
-            'radial-gradient(circle at 25px 25px, #1a202c 2%, transparent 0%), radial-gradient(circle at 75px 75px, #1a202c 2%, transparent 0%)',
-          backgroundSize: '100px 100px',
-          padding: '60px 80px',
-          fontFamily: 'sans-serif',
-          color: '#ffffff',
+          alignItems: 'center',
+          backgroundColor: '#f7f8f7',
+          color: '#18201c',
+          padding: '0 80px',
           position: 'relative',
         }}
       >
-        {/* Ambient Glow */}
-        <div
-          style={{
-            position: 'absolute',
-            top: '-150px',
-            right: '-100px',
-            width: '600px',
-            height: '600px',
-            borderRadius: '50%',
-            background: 'radial-gradient(circle, rgba(16, 185, 129, 0.25) 0%, rgba(6, 182, 212, 0.1) 50%, transparent 70%)',
-            filter: 'blur(80px)',
-          }}
-        />
-
-        {/* Top Header / Logo */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '20px', zIndex: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 28, width: 660 }}>
+          <div style={{ display: 'flex', fontSize: 34, color: '#1a6644' }}>Arbor</div>
+          <div style={{ display: 'flex', fontSize: 72, lineHeight: 1.08, letterSpacing: -2 }}>
+            See how your codebase fits together
+          </div>
+          <div style={{ display: 'flex', fontSize: 28, lineHeight: 1.4, color: '#555e59' }}>
+            Maps a GitHub repository and tells you what to fix first.
+          </div>
+        </div>
+        <svg width="200" height="260" viewBox="0 0 200 260" style={{ position: 'absolute', right: 120, top: 185 }}>
+          <path d="M70 20 C20 80 20 150 70 205" stroke="#d97706" strokeWidth="5" fill="none" />
+          <path d="M130 205 C180 150 180 80 130 20" stroke="#d97706" strokeWidth="5" fill="none" />
+        </svg>
+        {NODES.map(({ label, top }) => (
           <div
+            key={label}
             style={{
-              width: '56px',
-              height: '56px',
-              borderRadius: '14px',
-              background: 'linear-gradient(135deg, #10b981 0%, #06b6d4 100%)',
+              position: 'absolute',
+              right: 100,
+              top,
+              width: 240,
+              height: 90,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              boxShadow: '0 0 30px rgba(16, 185, 129, 0.4)',
+              fontSize: 34,
+              backgroundColor: '#ffffff',
+              border: '4px solid #d97706',
+              borderRadius: 12,
             }}
           >
-            <svg
-              width="34"
-              height="34"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#ffffff"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M12 3v18" />
-              <path d="M12 9l6-4" />
-              <path d="M12 14l-6-4" />
-              <path d="M12 17l6-3" />
-            </svg>
+            {label}
           </div>
-          <span style={{ fontSize: '38px', fontWeight: 800, letterSpacing: '-1px' }}>
-            Arbor
-          </span>
-          <span
-            style={{
-              fontSize: '14px',
-              fontWeight: 600,
-              padding: '6px 12px',
-              borderRadius: '20px',
-              border: '1px solid rgba(16, 185, 129, 0.4)',
-              color: '#34d399',
-              backgroundColor: 'rgba(16, 185, 129, 0.1)',
-            }}
-          >
-            AST-based analysis
-          </span>
-        </div>
-
-        {/* Hero Title & Subtitle */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', zIndex: 10, maxWidth: '900px' }}>
-          <h1
-            style={{
-              fontSize: '54px',
-              fontWeight: 900,
-              lineHeight: 1.15,
-              letterSpacing: '-1.5px',
-              margin: 0,
-              background: 'linear-gradient(to right, #ffffff, #94a3b8)',
-              backgroundClip: 'text',
-              color: 'transparent',
-            }}
-          >
-            See how your codebase fits together.
-          </h1>
-          <p
-            style={{
-              fontSize: '24px',
-              lineHeight: 1.4,
-              color: '#94a3b8',
-              margin: 0,
-            }}
-          >
-            Deterministic AST architectural audits, dependency graphs, and health scores directly from your GitHub repositories.
-          </p>
-        </div>
-
-        {/* Bottom Feature Badges & Score Pill */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            width: '100%',
-            borderTop: '1px solid #1e293b',
-            paddingTop: '32px',
-            zIndex: 10,
-          }}
-        >
-          <div style={{ display: 'flex', gap: '28px', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10b981' }} />
-              <span style={{ fontSize: '18px', color: '#cbd5e1', fontWeight: 500 }}>
-                Deterministic AST
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#06b6d4' }} />
-              <span style={{ fontSize: '18px', color: '#cbd5e1', fontWeight: 500 }}>
-                Visual Dependency Graph
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#3b82f6' }} />
-              <span style={{ fontSize: '18px', color: '#cbd5e1', fontWeight: 500 }}>
-                Copy removed after analysis
-              </span>
-            </div>
-          </div>
-
-          {/* Sample Score Pill */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '12px',
-              padding: '10px 20px',
-              borderRadius: '12px',
-              backgroundColor: 'rgba(16, 185, 129, 0.15)',
-              border: '1px solid rgba(16, 185, 129, 0.4)',
-            }}
-          >
-            <span style={{ fontSize: '14px', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '1px' }}>
-              Sample Score
-            </span>
-            <span style={{ fontSize: '26px', fontWeight: 800, color: '#34d399' }}>
-              83 / 100
-            </span>
-          </div>
-        </div>
+        ))}
       </div>
     ),
-    {
-      ...size,
-    }
+    size
   )
 }

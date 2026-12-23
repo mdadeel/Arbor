@@ -1,29 +1,13 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Check, ChevronDown, Clock3, Loader2, RefreshCw } from 'lucide-react'
-import { Badge } from '@/components/ui/createui/badge'
-import { Button } from '@/components/ui/button'
+import { AlertTriangle, Check } from 'lucide-react'
+import { Disclosure } from '@/components/ui/section'
+import { getScanProgress, SCAN_STEPS } from '@/lib/scan-progress'
 import { cn } from '@/lib/utils'
 import { analysisAgeMs, formatAnalysisWait, QUEUED_WARNING_MS } from '@/lib/analysis-status'
-import type { ProcessingHealth } from '@/server/services/analysis-dispatch'
 
-const PROGRESS_STAGES = {
-  queued: {
-    label: 'Queued',
-    detail: 'Your scan request is saved. Code inspection has not started yet.',
-  },
-  cloning: {
-    label: 'Preparing repository',
-    detail: 'Fetching the selected revision and preparing a temporary working copy.',
-  },
-  analyzing: {
-    label: 'Inspecting codebase',
-    detail: 'Mapping files and dependencies, then evaluating repository health signals.',
-  },
-} as const
-
-export type RunningAnalysisStatus = keyof typeof PROGRESS_STAGES
+export type RunningAnalysisStatus = 'queued' | 'cloning' | 'analyzing'
 
 export function isAnalysisRunning(status: string | null | undefined): status is RunningAnalysisStatus {
   return status === 'queued' || status === 'cloning' || status === 'analyzing'
@@ -34,18 +18,15 @@ type AnalysisProgressProps = {
   createdAt?: string | Date
   startedAt?: string | Date | null
   analysisId?: string
-  repoFullName?: string
   branch?: string
   commitSha?: string | null
   errorMessage?: string | null
-  health?: ProcessingHealth
-  onRetry?: () => void
-  onRefresh?: () => void
-  retrying?: boolean
-  refreshing?: boolean
-  retryError?: string | null
-  retryMessage?: string | null
-  system?: boolean
+  /** `Analysis.metrics`, which holds the running step until the report is saved. */
+  metrics?: unknown
+  /** How long the last completed scan took, as a hint for this one. */
+  previousDurationMs?: number | null
+  /** An earlier report is shown under this panel. */
+  hasPreviousReport?: boolean
 }
 
 export function AnalysisProgress({
@@ -53,321 +34,121 @@ export function AnalysisProgress({
   createdAt,
   startedAt,
   analysisId,
-  repoFullName,
   branch,
   commitSha,
   errorMessage,
-  health,
-  onRetry,
-  onRefresh,
-  retrying,
-  refreshing,
-  retryError,
-  retryMessage,
-  system,
+  metrics,
+  previousDurationMs,
+  hasPreviousReport,
 }: AnalysisProgressProps) {
   // Start without a browser clock to avoid server/client hydration differences.
   const [now, setNow] = useState<number | null>(null)
   useEffect(() => {
     setNow(Date.now())
-    const interval = window.setInterval(() => setNow(Date.now()), 15_000)
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000)
     return () => window.clearInterval(interval)
   }, [])
 
   if (!isAnalysisRunning(status)) return null
   const queued = status === 'queued'
-  const age = now === null ? null : analysisAgeMs(createdAt, now)
-  const processingAge =
-    now === null || !startedAt ? null : analysisAgeMs(startedAt, now)
-  const delayed = queued && age !== null && age >= QUEUED_WARNING_MS
-  const deliveryUnavailable = health?.queue === 'unavailable'
-  const noWorker = health?.worker === 'not-detected'
-  const paused = health?.paused === true
-  const stalled = queued && health?.stalled === true
-  const warning = queued && (delayed || deliveryUnavailable || noWorker || paused || stalled)
-  const stage = PROGRESS_STAGES[status]
-  const title = queued
-    ? warning
-      ? 'Your scan is still waiting'
-      : 'Waiting to start'
-    : 'Analysis in progress'
-  const stages = system
-    ? ['Queued', 'Inspecting codebase', 'Report ready']
-    : ['Queued', 'Preparing repository', 'Inspecting codebase', 'Report ready']
-  const currentIndex = system
-    ? queued
-      ? 0
-      : 1
-    : ['queued', 'cloning', 'analyzing'].indexOf(status)
-  const Icon = warning ? AlertTriangle : queued ? Clock3 : Loader2
+  const age = now === null ? null : analysisAgeMs(queued ? createdAt : (startedAt ?? createdAt), now)
+  const warning = queued && age !== null && age >= QUEUED_WARNING_MS
+  const progress = getScanProgress(status, metrics)
+  const title = queued ? (warning ? 'Your scan is still waiting' : 'Waiting to start') : 'Analysis in progress'
+  const stages = ['Queued', ...SCAN_STEPS.map((step) => step.label)]
+  const currentIndex = progress.index + 1
 
   return (
-    <section
-      role="status"
-      aria-live="polite"
-      aria-label={title}
-      className={cn(
-        'rounded-xl border p-4 sm:p-5',
-        warning
-          ? 'border-amber-500/30 bg-amber-500/5'
-          : 'border-sky-500/25 bg-sky-500/[0.045]'
-      )}
-    >
-      <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-lg border',
-            warning
-              ? 'border-amber-500/30 text-amber-600 dark:text-amber-300'
-              : 'border-sky-500/25 text-sky-600 dark:text-sky-300'
-          )}
-        >
-          <Icon className={cn('size-4', !queued && 'animate-spin')} aria-hidden="true" />
-        </div>
-        <div className="min-w-0 flex-1 space-y-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-              <Badge
-                variant={warning ? 'warning' : 'info'}
-                appearance="soft"
-                size="xs"
-                shape="pill"
-              >
-                {stage.label}
-              </Badge>
-            </div>
-            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{stage.detail}</p>
-
-            {(repoFullName || branch || commitSha) && (
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
-                {repoFullName && (
-                  <span>
-                    Repo: <span className="text-foreground">{repoFullName}</span>
-                  </span>
-                )}
-                {branch && (
-                  <span>
-                    Branch: <span className="text-foreground">{branch}</span>
-                  </span>
-                )}
-                {commitSha && (
-                  <span>
-                    Revision:{' '}
-                    <span className="text-foreground">{commitSha.slice(0, 7)}</span>
-                  </span>
-                )}
-              </div>
-            )}
-
-            <div className="mt-1 text-xs text-muted-foreground">
-              {queued ? (
-                age !== null && <p>Waiting for {formatAnalysisWait(age)}.</p>
-              ) : processingAge !== null ? (
-                <p>
-                  Actively processing for {formatAnalysisWait(processingAge)}
-                  {age !== null && (
-                    <span className="text-muted-foreground/80">
-                      {' '}
-                      (requested {formatAnalysisWait(age)} ago)
-                    </span>
-                  )}
-                  .
-                </p>
-              ) : (
-                age !== null && <p>Requested {formatAnalysisWait(age)} ago.</p>
-              )}
-            </div>
-          </div>
-
-          <ol aria-label="Analysis stages" className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
-            {stages.map((label, index) => (
-              <li
-                key={label}
-                aria-current={index === currentIndex ? 'step' : undefined}
-                className={cn(
-                  'flex items-center gap-1.5',
-                  index === currentIndex
-                    ? 'font-medium text-foreground'
-                    : 'text-muted-foreground'
-                )}
-              >
-                {index < currentIndex ? (
-                  <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
-                ) : (
-                  <span
-                    className={cn(
-                      'flex size-4 items-center justify-center rounded-full border text-[10px]',
-                      index === currentIndex && 'border-primary text-primary font-bold'
-                    )}
-                  >
-                    {index + 1}
-                  </span>
-                )}
-                {label}
-              </li>
-            ))}
-          </ol>
-
-          {queued && (
-            <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
-              {deliveryUnavailable ? (
-                <p>
-                  Queue connection unavailable. Your request is saved, but it cannot start
-                  until delivery succeeds or the scheduled processor claims it. Retry delivery
-                  once the queue is healthy.
-                </p>
-              ) : paused ? (
-                <p>
-                  The processing queue is paused. A deployment administrator needs to resume
-                  it before jobs can be processed.
-                </p>
-              ) : noWorker ? (
-                <p>
-                  No continuous worker connection was detected. A deployment administrator
-                  should check that the background worker is running and shares this app’s
-                  database and Redis.
-                </p>
-              ) : stalled ? (
-                <p>
-                  No processor has started this scan. It has been waiting longer than the last
-                  recorded analysis activity; a deployment administrator should check that the
-                  scheduled processor is running.
-                </p>
-              ) : delayed ? (
-                <p>
-                  This scan has been waiting longer than expected. The processor may be busy or
-                  unavailable. Retrying delivery will not create a duplicate scan.
-                </p>
-              ) : (
-                <p>
-                  Waiting for an available processor. Code inspection has not started yet. You
-                  can safely leave this page and return later.
-                </p>
-              )}
-
-              {(noWorker || delayed || stalled) && (
-                <p>
-                  {system
-                    ? 'System scans require the background worker or a configured fallback processor.'
-                    : 'Scans are processed by the scheduled background processor when the schedule runs. If this keeps waiting, a deployment administrator should check that the processor schedule is running.'}
-                </p>
-              )}
-
-              {health?.worker === 'connected' && (
-                <p>
-                  A background worker connection was detected. (Note: connection detection
-                  confirms an active worker, but does not guarantee that inspection of this
-                  specific repository has begun).
-                </p>
-              )}
-
-              {errorMessage && (
-                <p className="break-words font-mono text-[11px] text-amber-600 dark:text-amber-400">
-                  Last delivery or processing note: {errorMessage}
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {queued && onRetry && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onRetry}
-                disabled={retrying}
-                className="gap-1.5"
-              >
-                <RefreshCw className={cn('size-3.5', retrying && 'animate-spin')} />
-                {retrying ? 'Checking delivery…' : 'Retry delivery'}
-              </Button>
-            )}
-
-            {onRefresh && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={onRefresh}
-                disabled={refreshing}
-                className="gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
-                <span>{refreshing ? 'Refreshing…' : 'Refresh status'}</span>
-              </Button>
-            )}
-          </div>
-
-          {retryError && (
-            <p role="alert" className="text-xs text-red-600 dark:text-red-300">
-              {retryError}
-            </p>
-          )}
-
-          {retryMessage && !retryError && (
-            <p className="text-xs text-muted-foreground">{retryMessage}</p>
-          )}
-
-          {/* Expandable Technical Details */}
-          <details className="group rounded-lg border border-border/70 bg-background/40 p-2.5 text-xs text-muted-foreground">
-            <summary className="flex cursor-pointer items-center justify-between font-medium text-foreground hover:text-primary">
-              <span>Technical diagnostics &amp; scan details</span>
-              <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2 font-mono text-[11px]">
-              {analysisId && (
-                <p className="break-all">
-                  <span className="text-muted-foreground/80">Scan ID:</span>{' '}
-                  <span className="text-foreground">{analysisId}</span>
-                </p>
-              )}
-              <p>
-                <span className="text-muted-foreground/80">Queue connection:</span>{' '}
-                <span className="text-foreground">{health?.queue ?? 'probed on demand'}</span>
-              </p>
-              <p>
-                <span className="text-muted-foreground/80">Worker detection:</span>{' '}
-                <span className="text-foreground">
-                  {health?.worker === 'connected'
-                    ? 'Connected (active)'
-                    : health?.worker === 'not-detected'
-                    ? 'None detected (connection check)'
-                    : 'Unknown'}
-                </span>
-              </p>
-              {health?.paused !== undefined && (
-                <p>
-                  <span className="text-muted-foreground/80">Queue paused:</span>{' '}
-                  <span className="text-foreground">{health.paused ? 'Yes' : 'No'}</span>
-                </p>
-              )}
-              {errorMessage && (
-                <p className="break-words">
-                  <span className="text-muted-foreground/80">Last message:</span>{' '}
-                  <span className="text-foreground">{errorMessage}</span>
-                </p>
-              )}
-              {branch && (
-                <p>
-                  <span className="text-muted-foreground/80">Target branch:</span>{' '}
-                  <span className="text-foreground">{branch}</span>
-                </p>
-              )}
-              {commitSha && (
-                <p>
-                  <span className="text-muted-foreground/80">Target commit:</span>{' '}
-                  <span className="text-foreground">{commitSha}</span>
-                </p>
-              )}
-            </div>
-          </details>
-
-          <p className="text-[11px] text-muted-foreground">
-            Status refreshes automatically while active. No percentage or completion time is
-            estimated.
+    <section aria-label="Scan progress" className="space-y-4 border-y border-border py-5">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
+        {/* Only the step is announced; the clock beside it would be read out every second. */}
+        <div role="status">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+            {warning && <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />}
+            {title}
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {warning
+              ? 'This is longer than usual. The scheduled processor may be busy or stopped. Your request is saved and starts on its own.'
+              : progress.detail}
           </p>
         </div>
+        {age !== null && (
+          <p className="text-sm tabular-nums text-muted-foreground">
+            {queued ? `Waiting for ${formatAnalysisWait(age)}.` : `Running for ${formatAnalysisWait(age)}.`}
+            {!queued && previousDurationMs ? ` The last scan took ${formatAnalysisWait(previousDurationMs)}.` : ''}
+          </p>
+        )}
       </div>
+
+      <div
+        role="progressbar"
+        aria-label="Scan steps finished"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress.percent}
+        aria-valuetext={`Step ${currentIndex + 1} of ${stages.length}, ${stages[currentIndex]}`}
+      >
+        <ol className="grid grid-cols-7 gap-1.5" aria-label="Scan steps">
+          {stages.map((label, index) => {
+            const done = index < currentIndex
+            const current = index === currentIndex
+            return (
+              <li key={label} aria-current={current ? 'step' : undefined} className="min-w-0">
+                <span
+                  className={cn(
+                    'relative block h-1 overflow-hidden rounded-full transition-colors duration-500',
+                    done ? 'bg-primary' : current && warning ? 'bg-amber-500' : current ? 'bg-primary/25' : 'bg-muted'
+                  )}
+                >
+                  {current && !warning && (
+                    <span className="step-sweep absolute inset-y-0 left-0 w-2/5 rounded-full bg-primary" aria-hidden="true" />
+                  )}
+                </span>
+                <span
+                  className={cn(
+                    'mt-2 items-center gap-1 text-xs',
+                    current ? 'flex whitespace-nowrap font-medium text-foreground sm:whitespace-normal' : 'hidden text-muted-foreground sm:flex',
+                    current && index > 3 && 'justify-end sm:justify-start'
+                  )}
+                >
+                  {done && <Check className="size-3 shrink-0 text-primary" aria-label="Done" />}
+                  {label}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      </div>
+
+      <p className="text-sm text-muted-foreground">
+        You can leave this page. {hasPreviousReport ? 'The report below is from the last completed scan until this one finishes.' : 'The report opens here when the scan finishes.'}
+      </p>
+
+      {errorMessage && (
+        <p className="break-words text-sm text-amber-700 dark:text-amber-400">Last note from the scanner: {errorMessage}</p>
+      )}
+
+      {analysisId && (
+        <Disclosure title="Scan details">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm text-muted-foreground">
+            <dt>Scan ID</dt>
+            <dd className="break-all font-mono text-xs leading-5 text-foreground">{analysisId}</dd>
+            {branch && (
+              <>
+                <dt>Branch</dt>
+                <dd className="break-all text-foreground">{branch}</dd>
+              </>
+            )}
+            {commitSha && (
+              <>
+                <dt>Commit</dt>
+                <dd className="break-all font-mono text-xs leading-5 text-foreground">{commitSha}</dd>
+              </>
+            )}
+          </dl>
+        </Disclosure>
+      )}
     </section>
   )
 }

@@ -1,155 +1,187 @@
 'use client'
 
-import { useState } from 'react'
-import {
-  Bot,
-  CheckCircle2,
-  Key,
-  Loader2,
-  Lock,
-  Save,
-  Sparkles,
-} from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Key, Loader2, PlugZap, Sparkles } from 'lucide-react'
 import { trpc } from '@/lib/trpc'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Notice } from '@/components/ui/notice'
+import { Disclosure, Section } from '@/components/ui/section'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-
-const AI_MODELS = [
-  'gpt-4o',
-  'gpt-4o-mini',
-  'claude-3-5-sonnet-20240620',
-  'claude-3-haiku-20240307',
-] as const
-
-type AiModel = (typeof AI_MODELS)[number]
+  AI_MODELS,
+  AI_PROVIDERS,
+  AI_PROVIDER_LABELS,
+  DEFAULT_AI_MODEL,
+  type AiProvider,
+} from '@/lib/ai-models'
 
 export function AiSettings() {
-  const [openaiKey, setOpenaiKey] = useState('')
-  const [anthropicKey, setAnthropicKey] = useState('')
-  const [model, setModel] = useState<AiModel>('gpt-4o')
-  const [saved, setSaved] = useState(false)
+  const utils = trpc.useUtils()
+  const settingsQuery = trpc.ai.settings.useQuery()
+  const settings = settingsQuery.data
 
-  const updateSettings = trpc.ai.updateSettings.useMutation({
+  const [provider, setProvider] = useState<AiProvider>('openai')
+  const [model, setModel] = useState<string>(DEFAULT_AI_MODEL.openai)
+  const [apiKey, setApiKey] = useState('')
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  useEffect(() => {
+    if (!settings) return
+    const nextProvider = settings.provider ?? 'openai'
+    setProvider(nextProvider)
+    setModel(settings.model ?? DEFAULT_AI_MODEL[nextProvider])
+  }, [settings])
+
+  const saveSettings = trpc.ai.saveSettings.useMutation({
     onSuccess: () => {
-      setSaved(true)
-      setTimeout(() => setSaved(false), 3000)
+      utils.ai.settings.invalidate()
+      setApiKey('')
+      setFeedback({ kind: 'ok', text: 'AI settings saved.' })
     },
+    onError: (error) => setFeedback({ kind: 'error', text: error.message }),
+  })
+  const testConnection = trpc.ai.testConnection.useMutation({
+    onSuccess: (data) => {
+      setFeedback({ kind: 'ok', text: `Connection works (${data.provider}, ${data.model}).` })
+    },
+    onError: (error) => setFeedback({ kind: 'error', text: error.message }),
   })
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault()
-    updateSettings.mutate({
-      openaiApiKey: openaiKey.trim() || undefined,
-      anthropicApiKey: anthropicKey.trim() || undefined,
-      aiModel: model,
-    })
+  const hasKey = provider === 'openai' ? settings?.hasOpenaiKey : settings?.hasAnthropicKey
+  const models = AI_MODELS[provider]
+
+  const handleProviderChange = (next: AiProvider) => {
+    setProvider(next)
+    setModel(DEFAULT_AI_MODEL[next])
+    setFeedback(null)
+  }
+
+  const handleSave = (event: React.FormEvent) => {
+    event.preventDefault()
+    setFeedback(null)
+    const payload: { provider: AiProvider; model: string; apiKey?: string } = { provider, model }
+    const trimmed = apiKey.trim()
+    if (trimmed) payload.apiKey = trimmed
+    saveSettings.mutate(payload)
+  }
+
+  const handleClearKey = () => {
+    setFeedback(null)
+    setApiKey('')
+    saveSettings.mutate({ provider, model, apiKey: '' })
   }
 
   return (
-    <Card className="border-border">
-      <CardHeader className="pb-4">
-        <CardTitle className="text-sm font-semibold flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-primary" />
-          AI Integrations & BYOK (Bring Your Own Key)
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Configure external LLM providers to enable AI doc assistant, AST finding explanations, and release note drafting.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
+    <Section
+      title="AI provider"
+      description="Add your own OpenAI or Anthropic key to get fix suggestions and an action plan. AI never changes scores, findings, or exports."
+    >
+      <div className="max-w-2xl space-y-4">
         <form onSubmit={handleSave} className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <Bot className="h-3.5 w-3.5 text-primary" />
-              Default Model Preference
-            </label>
-            <Select
-              value={model}
-              onValueChange={(value) => {
-                if (AI_MODELS.includes(value as AiModel)) setModel(value as AiModel)
-              }}
-            >
-              <SelectTrigger className="text-xs h-9">
-                <SelectValue placeholder="Select model" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="gpt-4o">OpenAI GPT-4o (High Accuracy)</SelectItem>
-                <SelectItem value="gpt-4o-mini">OpenAI GPT-4o Mini (Fast & Cheap)</SelectItem>
-                <SelectItem value="claude-3-5-sonnet-20240620">Anthropic Claude 3.5 Sonnet</SelectItem>
-                <SelectItem value="claude-3-haiku-20240307">Anthropic Claude 3 Haiku</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="ai-provider" className="text-xs">
+                Provider
+              </Label>
+              <select
+                id="ai-provider"
+                value={provider}
+                onChange={(event) => handleProviderChange(event.target.value as AiProvider)}
+                className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                {AI_PROVIDERS.map((item) => (
+                  <option key={item} value={item}>
+                    {AI_PROVIDER_LABELS[item]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="ai-model" className="text-xs">
+                Model
+              </Label>
+              <select
+                id="ai-model"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+                className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                {models.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <Key className="h-3.5 w-3.5 text-emerald-400" />
-              OpenAI API Key
-            </label>
+            <Label htmlFor="ai-api-key" className="text-xs">
+              API key
+            </Label>
             <Input
+              id="ai-api-key"
               type="password"
-              value={openaiKey}
-              onChange={(e) => setOpenaiKey(e.target.value)}
-              placeholder="sk-proj-..."
-              className="text-xs h-9 font-mono"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              placeholder="Paste a new key to save (stored encrypted, never shown again)"
+              className="h-9 text-xs font-mono"
             />
+            <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <Key className="h-3 w-3" aria-hidden="true" />
+              {hasKey ? 'API key saved' : 'No API key saved'} for {AI_PROVIDER_LABELS[provider]}.
+            </p>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <Key className="h-3.5 w-3.5 text-amber-400" />
-              Anthropic API Key
-            </label>
-            <Input
-              type="password"
-              value={anthropicKey}
-              onChange={(e) => setAnthropicKey(e.target.value)}
-              placeholder="sk-ant-..."
-              className="text-xs h-9 font-mono"
-            />
-          </div>
+          {feedback && <Notice tone={feedback.kind === 'error' ? 'error' : 'info'}>{feedback.text}</Notice>}
 
-          <div className="flex items-center gap-2 rounded-md border border-border/70 bg-muted/20 p-2.5 text-xs text-muted-foreground">
-            <Lock className="h-4 w-4 shrink-0 text-primary" />
-            <span>
-              All API keys are encrypted at application layer using AES-256-GCM. Keys never leave the server unencrypted.
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between pt-2">
-            {saved ? (
-              <span className="flex items-center gap-1 text-xs text-emerald-400 font-medium">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                AI Preferences Saved
-              </span>
-            ) : (
-              <span />
-            )}
-
-            <Button
-              type="submit"
-              size="sm"
-              disabled={updateSettings.isPending}
-              className="gap-1.5 text-xs"
-            >
-              {updateSettings.isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              Save Preferences
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" size="sm" disabled={saveSettings.isPending} className="h-8 gap-1.5 text-xs">
+              {saveSettings.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              Save AI settings
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={testConnection.isPending || !hasKey}
+              onClick={() => {
+                setFeedback(null)
+                testConnection.mutate()
+              }}
+              className="h-8 gap-1.5 text-xs"
+            >
+              {testConnection.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <PlugZap className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              Test connection
+            </Button>
+            {hasKey && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={saveSettings.isPending}
+                onClick={handleClearKey}
+                className="h-8 text-xs text-muted-foreground hover:text-foreground"
+              >
+                Remove saved key
+              </Button>
+            )}
           </div>
         </form>
-      </CardContent>
-    </Card>
+        <Disclosure title="What Arbor sends to the provider">
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Only when you ask, and only the finding (rule, category, severity, title, detail, file, recommendation) or the
+            report summary (scores, some metrics, top findings). Never source code or matched secret values. Your key is
+            stored encrypted and cannot be read back here. Answers are saved with the report.
+          </p>
+        </Disclosure>
+      </div>
+    </Section>
   )
 }

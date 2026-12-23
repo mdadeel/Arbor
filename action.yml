@@ -1,0 +1,71 @@
+name: Arbor Code Health
+description: Run Arbor's deterministic static analysis and upload SARIF, optionally failing on findings.
+branding:
+  icon: activity
+  color: purple
+
+inputs:
+  path:
+    description: Directory to analyze, relative to the workspace.
+    required: false
+    default: '.'
+  fail-on:
+    description: Severity threshold that fails the action (none, warning, or critical).
+    required: false
+    default: 'critical'
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning.
+    required: false
+    default: 'true'
+
+outputs:
+  sarif-file:
+    description: Path to the generated SARIF file.
+    value: ${{ steps.analyze.outputs.sarif-file }}
+  exit-code:
+    description: CLI exit code (0 pass, 1 findings at/above threshold or analysis error).
+    value: ${{ steps.analyze.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - name: Install Arbor
+      shell: bash
+      run: npm ci --ignore-scripts --no-audit --no-fund --prefix "$GITHUB_ACTION_PATH"
+
+    - name: Analyze
+      id: analyze
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set +e
+        sarif_file="${RUNNER_TEMP}/arbor.sarif"
+        "$GITHUB_ACTION_PATH/node_modules/.bin/tsx" \
+          --tsconfig "$GITHUB_ACTION_PATH/tsconfig.json" \
+          "$GITHUB_ACTION_PATH/scripts/arbor.ts" \
+          "$INPUT_PATH" --format sarif --out "$sarif_file" --fail-on "$INPUT_FAIL_ON"
+        status=$?
+        set -e
+        if [ -f "$sarif_file" ]; then
+          echo "sarif-file=$sarif_file" >> "$GITHUB_OUTPUT"
+        fi
+        echo "exit-code=$status" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF
+      if: always() && inputs.upload-sarif == 'true' && steps.analyze.outputs.sarif-file != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.analyze.outputs.sarif-file }}
+
+    - name: Enforce threshold
+      if: always()
+      shell: bash
+      env:
+        ANALYZE_EXIT_CODE: ${{ steps.analyze.outputs.exit-code }}
+      run: exit "${ANALYZE_EXIT_CODE:-1}"

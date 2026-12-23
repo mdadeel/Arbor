@@ -21,7 +21,6 @@ next-env.d.ts
 *.crt
 
 # Always keep example configuration templates tracked
-!.env.example
 
 # Analysis artifacts & temporary storage
 /tmp/arbor-clones
@@ -36,6 +35,7 @@ nohup.out
 
 # Runtime, Hosting & Serverless
 .vercel/
+/vendor/git/
 .netlify/
 .turbo/
 
@@ -84,6 +84,8 @@ env/
 .claude
 .stitch
 .zcode/
+.freebuff
+.mimosa
 project plans
 
 # Documentation exclusions (keep curated architecture and operational guides tracked)
@@ -94,6 +96,7 @@ project plans
 !/docs/migration-deployment.md
 !/docs/sarif-github-code-scanning.md
 !/docs/self-hosting.md
+!/docs/production-readiness-review-2026-12-17.md
 !/docs/examples/
 !/docs/examples/arbor-audit-mdadeel-arbor.pdf
 
@@ -107,3 +110,11 @@ AGENTS.md
 !README.md
 !LICENSE
 superpowers
+
+# Vercel CLI entries. `vercel link` and `vercel env pull` each append `.env*` to the
+# end of this file, and git applies the LAST matching pattern, so that silently
+# overrides the `!.env.example` negation earlier on. Keep the negation below last and
+# re-check with `git check-ignore -v --no-index .env.example` after running the CLI.
+.vercel
+.env*
+!.env.example

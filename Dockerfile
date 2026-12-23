@@ -29,7 +29,6 @@ COPY . .
 # Build-only placeholders satisfy Zod import-time env checks during `next build`
 # without baking fake values into the runtime container environment.
 RUN DATABASE_URL="postgresql://build:build@localhost:5432/arbor" \
-    REDIS_URL="redis://localhost:6379" \
     NEXTAUTH_SECRET="build-time-only-nextauth-placeholder" \
     ENCRYPTION_SECRET="build-time-only-encryption-placeholder" \
     npm run build
@@ -67,7 +66,7 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD sh -c 'node -e "fetch(\"http://127.0.0.1:${PORT:-3000}/api/health\").then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"'
 
-# Single image serves `migrate` (`npx prisma db push --skip-generate`), `app` (`npm run start`),
-# and `worker` (`npm run worker`) via `ENTRYPOINT` + overridable `CMD`.
+# Single image serves `migrate` (`npx prisma db push --skip-generate`) and
+# `app` (`npm run start`) via `ENTRYPOINT` + overridable `CMD`.
 ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]
 CMD ["npm", "run", "start"]

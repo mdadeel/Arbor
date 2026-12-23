@@ -34,7 +34,7 @@ export function Logo({
       <div
         suppressHydrationWarning
         className={cn(
-          'relative shrink-0 flex items-center justify-center border border-border dark:border-line-strong bg-card shadow-xs transition-transform duration-150 hover:scale-[1.02]',
+          'relative shrink-0 flex items-center justify-center border border-border bg-card shadow-xs',
           box
         )}
       >
@@ -81,15 +81,12 @@ export function Logo({
         <div className="flex items-center gap-2">
           <span
             className={cn(
-              'font-display font-extrabold tracking-tight text-foreground leading-none',
+              'font-display font-semibold tracking-tight text-foreground leading-none',
               text,
               wordmarkClassName
             )}
           >
             Arbor
-          </span>
-          <span className="border border-border dark:border-line-strong bg-muted/40 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-600 dark:text-acid uppercase tracking-wider">
-            DEV
           </span>
         </div>
       )}

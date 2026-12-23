@@ -16,8 +16,6 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./src/*"],
-      "@ui/*": ["./packages/ui/*"],
-      "@analysis/*": ["./packages/analysis/*"],
       "@server/*": ["./src/server/*"]
     }
   },

@@ -13,7 +13,7 @@ function buildTree(
   const children = new Map<string, StructureNode[]>([['', []]])
 
   for (const file of files) {
-    const rel = path.relative(dir, file)
+    const rel = path.relative(dir, file).split(path.sep).join('/')
     const parts = rel.split(/[\\/]/)
     let parentKey = ''
     const parentList = () => children.get(parentKey)!
@@ -58,7 +58,8 @@ export function analyzeStructure(
   const linesByFile = new Map<string, number>()
 
   for (const f of sourceFiles) {
-    const rel = path.relative(dir, f)
+    // Normalize to forward slashes so precomputed keys match on Windows too.
+    const rel = path.relative(dir, f).split(path.sep).join('/')
     let lines = precomputedLines?.get(rel)
     if (lines == null) {
       // If a precomputed map was supplied, missing entries were deliberately
@@ -119,7 +120,7 @@ export function analyzeStructure(
     dirs,
     topLevelDirs: [...topLevelDirs].sort(),
     entryPoints: entryPoints.map((p) => (p === 'package.json' ? 'package.json' : p)),
-    configFiles: configFiles.map((f) => path.relative(dir, f)).sort(),
+    configFiles: configFiles.map((f) => path.relative(dir, f).split(path.sep).join('/')).sort(),
     hugeFiles,
     tree: buildTree(dir, files, linesByFile),
   }

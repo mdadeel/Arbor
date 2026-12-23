@@ -25,7 +25,7 @@ vi.mock('@/lib/prisma', () => ({
       findUnique: vi.fn(),
       update: vi.fn(),
     },
-    $transaction: vi.fn((callbacks) => Promise.all(callbacks)),
+    $transaction: vi.fn(),
   },
 }))
 
@@ -34,12 +34,17 @@ vi.mock('@/lib/crypto', () => ({
   decrypt: vi.fn((val: string) => val.replace(/^enc_/, '')),
 }))
 
+vi.mock('@/lib/env', () => ({ env: { GITHUB_CLIENT_ID: 'id', GITHUB_CLIENT_SECRET: 'secret', GITHUB_APP_SLUG: 'arbor' } }))
+
 const globalFetch = global.fetch
 
 describe('github service', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     global.fetch = vi.fn()
+    ;(prisma.$transaction as any).mockImplementation((work: any) =>
+      typeof work === 'function' ? work(prisma) : Promise.all(work)
+    )
   })
 
   afterAll(() => {
@@ -322,6 +327,90 @@ describe('github service', () => {
       const res = await resolveGitHubToken('user-1')
       expect(res.token).toBe('legacy_token')
       expect(res.accountId).toBeNull()
+    })
+  })
+
+  describe('GitHub App tokens', () => {
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+    const stored = (minutesLeft: number) => ({
+      id: 'acc-1',
+      username: 'dev',
+      accessToken: 'enc_ghu_old',
+      refreshToken: 'enc_ghr_old',
+      tokenExpiresAt: new Date(Date.now() + minutesLeft * 60_000),
+    })
+    const repo = (id: number) => ({
+      id,
+      name: `r${id}`,
+      full_name: `org/r${id}`,
+      html_url: `https://github.com/org/r${id}`,
+      default_branch: 'main',
+      private: true,
+      description: null,
+      language: null,
+      updated_at: '2026-12-01T00:00:00Z',
+    })
+
+    it('uses a token that is still fresh without renewing it', async () => {
+      ;(prisma.gitHubAccount.findFirst as any).mockResolvedValueOnce(stored(60))
+
+      expect((await resolveGitHubToken('u1')).token).toBe('ghu_old')
+      expect(global.fetch).not.toHaveBeenCalled()
+    })
+
+    it('renews an expiring token and saves both new tokens', async () => {
+      ;(prisma.gitHubAccount.findFirst as any).mockResolvedValueOnce(stored(5))
+      ;(prisma.gitHubAccount.update as any).mockResolvedValueOnce(stored(5)).mockResolvedValueOnce({})
+      ;(global.fetch as any).mockResolvedValueOnce(
+        json({ access_token: 'ghu_new', refresh_token: 'ghr_new', expires_in: 28800 })
+      )
+
+      expect((await resolveGitHubToken('u1')).token).toBe('ghu_new')
+      expect(JSON.parse((global.fetch as any).mock.calls[0][1].body)).toMatchObject({
+        grant_type: 'refresh_token',
+        refresh_token: 'ghr_old',
+      })
+      expect((prisma.gitHubAccount.update as any).mock.calls[1][0].data).toMatchObject({
+        accessToken: 'enc_ghu_new',
+        refreshToken: 'enc_ghr_new',
+      })
+    })
+
+    it('does not spend the refresh token again when another scan renewed it first', async () => {
+      ;(prisma.gitHubAccount.findFirst as any).mockResolvedValueOnce(stored(5))
+      ;(prisma.gitHubAccount.update as any).mockResolvedValueOnce({ ...stored(480), accessToken: 'enc_ghu_other' })
+
+      expect((await resolveGitHubToken('u1')).token).toBe('ghu_other')
+      expect(global.fetch).not.toHaveBeenCalled()
+    })
+
+    it('asks the user to reconnect when GitHub rejects the refresh token', async () => {
+      ;(prisma.gitHubAccount.findFirst as any).mockResolvedValueOnce(stored(-1))
+      ;(prisma.gitHubAccount.update as any).mockResolvedValueOnce(stored(-1))
+      ;(global.fetch as any).mockResolvedValueOnce(json({ error: 'bad_refresh_token' }))
+
+      await expect(resolveGitHubToken('u1')).rejects.toThrow('Reconnect GitHub in Settings')
+    })
+
+    it('lists every page of the installed repositories and skips suspended installations', async () => {
+      ;(prisma.gitHubAccount.findFirst as any).mockResolvedValueOnce(stored(60))
+      ;(global.fetch as any)
+        .mockResolvedValueOnce(json({ installations: [{ id: 7, suspended_at: null }, { id: 8, suspended_at: 'x' }] }))
+        .mockResolvedValueOnce(json({ repositories: Array.from({ length: 100 }, (_, i) => repo(i)) }))
+        .mockResolvedValueOnce(json({ repositories: [repo(100)] }))
+
+      const result = await listUserRepos('u1')
+
+      expect(result.repos).toHaveLength(101)
+      expect(result.isPublicFallback).toBe(false)
+      expect(global.fetch).toHaveBeenCalledTimes(3)
+    })
+
+    it('shows public repositories and asks for an installation when there is none', async () => {
+      ;(prisma.gitHubAccount.findFirst as any).mockResolvedValueOnce(stored(60))
+      ;(global.fetch as any).mockResolvedValueOnce(json({ installations: [] })).mockResolvedValueOnce(json([repo(1)]))
+
+      expect(await listUserRepos('u1')).toMatchObject({ needsInstall: true, isPublicFallback: true, repos: [{ id: 1 }] })
     })
   })
 })

@@ -20,6 +20,8 @@ describe('classifyAnalysisError', () => {
   it('classifies GitHub auth, repo-not-found, and rate-limit failures', () => {
     expect(classifyAnalysisError(new Error('Authentication failed: bad credentials (HTTP 401)')).code).toBe('GITHUB_AUTH')
     expect(classifyAnalysisError(new Error('Repository not found on GitHub (HTTP 404).')).code).toBe('REPO_NOT_FOUND')
+    expect(classifyAnalysisError(new Error("fatal: could not read Username for 'https://github.com'")).code).toBe('REPO_NOT_FOUND')
+    expect(classifyAnalysisError(new Error('Your GitHub access has expired. Reconnect GitHub in Settings.')).code).toBe('GITHUB_AUTH')
     expect(classifyAnalysisError(new Error('GitHub API rate limit reached; resets soon (HTTP 403).')).code).toBe('GITHUB_RATE_LIMIT')
   })
 
@@ -58,8 +60,7 @@ describe('structured error codes drive user-facing explanations', () => {
 describe('outcome typing', () => {
   it('allows the documented outcome variants', () => {
     const completed: AnalysisRunOutcome = { status: 'completed', analysisId: 'a', durationMs: 1 }
-    const skipped: AnalysisRunOutcome = { status: 'skipped', analysisId: 'a', reason: 'PR closed' }
     const contended: AnalysisRunOutcome = { status: 'contended' }
-    expect([completed.status, skipped.status, contended.status]).toEqual(['completed', 'skipped', 'contended'])
+    expect([completed.status, contended.status]).toEqual(['completed', 'contended'])
   })
 })

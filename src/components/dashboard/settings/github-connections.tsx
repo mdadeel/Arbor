@@ -18,7 +18,6 @@ import {
 } from 'lucide-react'
 import { signIn } from 'next-auth/react'
 import { trpc } from '@/lib/trpc'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -37,6 +36,7 @@ import {
 export function GitHubConnections() {
   const utils = trpc.useUtils()
   const accountsQuery = trpc.github.listAccounts.useQuery()
+  const installUrl = trpc.github.installUrl.useQuery().data
 
   const [isAddOpen, setIsAddOpen] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
@@ -110,42 +110,45 @@ export function GitHubConnections() {
   const accounts = accountsQuery.data ?? []
 
   return (
-    <Card className="border-border">
-      <CardHeader className="pb-4">
+    <section className="space-y-5">
+      <div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <CardTitle className="text-sm font-semibold flex items-center gap-2">
-              <Github className="h-4 w-4 text-foreground" />
-              GitHub Accounts & Integrations
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Manage connected GitHub identities, Personal Access Tokens, and repository access.
-            </CardDescription>
+            <h2 className="text-base font-semibold">GitHub accounts</h2>
+            <p className="text-sm text-muted-foreground">Arbor lists and scans repositories through these accounts.</p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {installUrl && (
+              <Button asChild size="sm" variant="outline" className="text-xs h-8 gap-1.5">
+                <a href={installUrl}>
+                  <Github className="h-3.5 w-3.5" />
+                  Choose repositories
+                </a>
+              </Button>
+            )}
             <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
               <DialogTrigger asChild>
                 <Button size="sm" variant="default" className="text-xs h-8 gap-1.5">
                   <Plus className="h-3.5 w-3.5" />
-                  Connect Account
+                  Add account
                 </Button>
               </DialogTrigger>
               <DialogContent className="max-w-md">
                 <DialogHeader>
                   <DialogTitle className="text-sm font-semibold flex items-center gap-2">
                     <Key className="h-4 w-4 text-primary" />
-                    Connect GitHub Account
+                    Add a GitHub account
                   </DialogTitle>
                   <DialogDescription className="text-xs">
-                    Add a GitHub account using a Personal Access Token (PAT) or re-authenticate via OAuth.
+                    Sign in with GitHub, or add an account with a personal access token.
                   </DialogDescription>
                 </DialogHeader>
 
                 <form onSubmit={handleAddSubmit} className="space-y-4 pt-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="accountName" className="text-xs font-medium">
-                      Account Label (Optional)
+                      Name (optional)
                     </Label>
                     <Input
                       id="accountName"
@@ -158,7 +161,7 @@ export function GitHubConnections() {
 
                   <div className="space-y-1.5">
                     <Label htmlFor="patToken" className="text-xs font-medium">
-                      Personal Access Token (PAT)
+                      Personal access token
                     </Label>
                     <div className="relative">
                       <Input
@@ -211,11 +214,11 @@ export function GitHubConnections() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => signIn('github', { callbackUrl: '/settings' })}
+                      onClick={() => signIn('github', { callbackUrl: '/settings?tab=connections' })}
                       className="text-xs h-8 mr-auto"
                     >
                       <Github className="h-3.5 w-3.5 mr-1.5" />
-                      Sign in with OAuth
+                      Sign in with GitHub
                     </Button>
                     <Button
                       type="submit"
@@ -224,7 +227,7 @@ export function GitHubConnections() {
                       className="text-xs h-8 gap-1.5"
                     >
                       {addAccountMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      Validate & Connect
+                      Add account
                     </Button>
                   </DialogFooter>
                 </form>
@@ -243,14 +246,14 @@ export function GitHubConnections() {
                 disabled={disconnectAllMutation.isPending}
                 className="text-xs h-8 text-muted-foreground hover:text-destructive"
               >
-                Disconnect All
+                Disconnect all
               </Button>
             )}
           </div>
         </div>
-      </CardHeader>
+      </div>
 
-      <CardContent className="space-y-4">
+      <div className="space-y-4">
         {accountsQuery.isLoading ? (
           <div className="py-8 text-center text-xs text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin mx-auto mb-2 text-primary" />
@@ -262,7 +265,7 @@ export function GitHubConnections() {
               <Github className="h-5 w-5 text-muted-foreground" />
             </div>
             <div>
-              <p className="text-xs font-semibold text-foreground">No GitHub Accounts Connected</p>
+              <p className="text-xs font-semibold text-foreground">No GitHub account connected</p>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Connect your personal or organization GitHub accounts to browse and audit repositories.
               </p>
@@ -273,11 +276,11 @@ export function GitHubConnections() {
               className="text-xs h-8 gap-1.5"
             >
               <Plus className="h-3.5 w-3.5" />
-              Connect with PAT or OAuth
+              Connect GitHub
             </Button>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-border/70 border-y border-border/70">
             {accounts.map((acc) => {
               const health = healthStatus[acc.id]
               const isChecking = checkHealthMutation.isPending && checkHealthMutation.variables?.accountId === acc.id
@@ -285,11 +288,7 @@ export function GitHubConnections() {
               return (
                 <div
                   key={acc.id}
-                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border p-3.5 transition-colors ${
-                    acc.isDefault
-                      ? 'border-primary/50 bg-primary/[0.02]'
-                      : 'border-border hover:bg-card/70'
-                  }`}
+                  className="flex flex-col justify-between gap-3 py-4 sm:flex-row sm:items-center"
                 >
                   <div className="flex items-start sm:items-center gap-3 min-w-0">
                     <Avatar className="h-9 w-9 border border-border shrink-0">
@@ -309,7 +308,7 @@ export function GitHubConnections() {
                             ({acc.accountName})
                           </span>
                         )}
-                        <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                        <Badge variant="outline" className="text-xs font-normal">
                           {acc.tokenType}
                         </Badge>
                         {acc.isDefault && (
@@ -324,7 +323,7 @@ export function GitHubConnections() {
                         {health ? (
                           <span
                             className={`flex items-center gap-1 font-medium ${
-                              health.valid ? 'text-emerald-400' : 'text-destructive'
+                              health.valid ? 'text-primary' : 'text-destructive'
                             }`}
                           >
                             {health.valid ? (
@@ -335,7 +334,7 @@ export function GitHubConnections() {
                             {health.message}
                           </span>
                         ) : (
-                          <span className="flex items-center gap-1 text-emerald-400 font-medium">
+                          <span className="flex items-center gap-1 text-primary font-medium">
                             <CheckCircle2 className="h-3 w-3" /> Connected
                           </span>
                         )}
@@ -357,7 +356,7 @@ export function GitHubConnections() {
                         disabled={setDefaultMutation.isPending}
                         className="text-xs h-7 text-muted-foreground hover:text-foreground"
                       >
-                        Set Default
+                        Make default
                       </Button>
                     )}
 
@@ -393,13 +392,12 @@ export function GitHubConnections() {
           </div>
         )}
 
-        <div className="flex items-start gap-2.5 rounded-md border border-border/70 bg-card p-3 text-xs text-muted-foreground">
-          <Shield className="h-4 w-4 shrink-0 text-primary mt-0.5" />
+        <div className="text-sm text-muted-foreground">
           <p>
-            All OAuth tokens and Personal Access Tokens are encrypted using AES-256-GCM. Tokens are used solely to fetch repositories and perform shallow clones for automated audits.
+            Tokens are stored encrypted (AES-256-GCM). Arbor uses them to list and scan repositories, post pull request checks, and run the GitHub actions you click.
           </p>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }

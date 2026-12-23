@@ -60,6 +60,26 @@ const CATEGORY_GUIDANCE: Record<FindingCategory, Guidance> = {
 }
 
 const FINDING_GUIDANCE: Record<string, Partial<Guidance>> = {
+  'unsafe-eval': {
+    explanation: 'Arbor found eval or new Function called with a value that is not a constant. It marks the finding critical when request data appears directly in the call. It does not trace values through variables.',
+    impact: 'Anyone who controls the value can run code with the permissions of the application.',
+    recommendation: 'Replace it with a parser or an explicit lookup: Number() for numbers, JSON.parse for data, a map of allowed functions for behavior.',
+  },
+  'unsafe-shell': {
+    explanation: 'Arbor found exec or execSync called with a command built from a template or concatenation. It does not trace where each value comes from.',
+    impact: 'A value containing shell characters can run other commands on the server.',
+    recommendation: 'Use execFile or spawn with an argument array and no shell, and validate each argument.',
+  },
+  'unsafe-sql': {
+    explanation: 'Arbor found SQL text built from a template or concatenation and passed to a query method. Tagged templates that bind parameters are not reported.',
+    impact: 'A crafted value can read, change, or delete data the query was not meant to reach.',
+    recommendation: 'Pass values as bound parameters. For table or column names, choose from a fixed list.',
+  },
+  'tls-unverified': {
+    explanation: 'Arbor found rejectUnauthorized set to false in an options object.',
+    impact: 'Someone on the network path can impersonate the server and read or change the traffic.',
+    recommendation: 'Remove the option. For a private certificate authority, pass its certificate in the ca option.',
+  },
   'unused-deps': {
     explanation: 'No exact package import or recognized script reference was found in the parsed files. Dynamic loading, generated code, plugins, or workspace tooling may still use it.',
     impact: 'A confirmed unused dependency can increase install time, attack surface, and maintenance overhead.',
@@ -102,16 +122,41 @@ const FINDING_GUIDANCE: Record<string, Partial<Guidance>> = {
     recommendation: 'Use the reported limits to decide whether to split the repository or safely increase a configured budget.',
     confidence: 'high',
   },
+  'dependency-advisory': {
+    explanation: 'The installed version in the lockfile matched an advisory published in OSV.dev at scan time. Advisory data changes over time and the match does not prove the vulnerable code path is reachable.',
+    impact: 'A published vulnerability in a dependency can affect your application if the affected functionality is used and exposed.',
+    recommendation: 'Review the advisory, upgrade to a fixed release where available, and rerun the scan.',
+    confidence: 'high',
+  },
+  'dependency-scan-unavailable': {
+    explanation: 'Arbor could not complete the OSV.dev advisory lookup (network error, timeout, or non-success response). The rest of the analysis is unaffected.',
+    impact: 'Dependency vulnerabilities were not checked in this report, so the absence of dependency findings is not evidence that dependencies are clean.',
+    recommendation: 'Retry the analysis later; if the problem persists, check outbound access to api.osv.dev from the worker.',
+    confidence: 'high',
+  },
+  'dependency-scan-truncated': {
+    explanation: 'The lockfile contained more distinct packages than the per-scan dependency limit, so only the first entries were checked against OSV.dev.',
+    impact: 'Packages beyond the cap were not checked for known vulnerabilities.',
+    recommendation: 'Prune unused dependencies or split the repository to keep the lockfile under the scan limit.',
+    confidence: 'high',
+  },
+  'hotspot-churn-complexity': {
+    explanation: 'A file with high cyclomatic complexity was changed frequently in the available git history (up to 100 recent commits from the shallow clone). Hotspot score is commits × complexity.',
+    impact: 'Frequently changed complex files are more likely to accumulate regressions and become expensive to modify safely.',
+    recommendation: 'Add focused tests around the file, split large functions, and refactor incrementally before making further changes.',
+    confidence: 'medium',
+  },
+}
+
+export function ruleGuidance(category: FindingCategory, ruleId: string): Guidance {
+  return { ...CATEGORY_GUIDANCE[category], ...FINDING_GUIDANCE[ruleId] }
 }
 
 export function enrichFinding(finding: Finding): Finding {
-  const categoryGuidance = CATEGORY_GUIDANCE[finding.category]
-  const specificGuidance = FINDING_GUIDANCE[finding.ruleId ?? finding.id] ?? {}
   const evidence = finding.evidence ?? (finding.file ? [`${finding.file}${finding.line ? `:${finding.line}` : ''}`] : undefined)
 
   return {
-    ...categoryGuidance,
-    ...specificGuidance,
+    ...ruleGuidance(finding.category, finding.ruleId ?? finding.id),
     ...finding,
     evidence,
   }

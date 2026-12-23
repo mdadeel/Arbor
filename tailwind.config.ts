@@ -10,7 +10,10 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        border: 'hsl(var(--border))',
+        border: {
+          DEFAULT: 'hsl(var(--border))',
+          strong: 'hsl(var(--border-strong))',
+        },
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
         background: 'hsl(var(--background))',
@@ -86,25 +89,13 @@ const config: Config = {
         yellow: {
           400: 'hsl(var(--yellow-400))',
         },
-        surface: '#171717',
         success: '#22c55e',
         warning: '#eab308',
-        error: '#ef4444',
-        canopy: '#0b0f0c',
-        paper: '#f5f6f1',
-        acid: '#b7ed69',
-        forest: '#266d45',
-        brand: {
-          indigo: '#5E6AD2',
-          cyan: '#00F2FE',
-          violet: '#8B5CF6',
-          obsidian: '#070809',
-        },
       },
       fontFamily: {
-        sans: ['var(--font-geist-sans)', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
-        display: ['var(--font-geist-sans)', 'ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
-        mono: ['var(--font-geist-mono)', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        sans: ['var(--font-sans)', 'system-ui', 'sans-serif'],
+        display: ['var(--font-sans)', 'system-ui', 'sans-serif'],
+        mono: ['var(--font-mono)', 'ui-monospace', 'Menlo', 'Consolas', 'monospace'],
       },
       borderRadius: {
         lg: 'var(--radius)',
