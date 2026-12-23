@@ -72,11 +72,7 @@ const analysis = {
 }
 
 function jsonResponse(payload: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => JSON.stringify(payload),
-  } as Response
+  return new Response(JSON.stringify(payload), { status })
 }
 
 function openAiResponse(output: unknown) {
@@ -126,6 +122,20 @@ describe('AI settings', () => {
       hasAnthropicKey: true,
     })
     expect(JSON.stringify(settings)).not.toContain('sk-ant')
+  })
+
+  it('reports the provider that requests use when the saved model has no key', async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      openaiApiKey: 'enc:sk-test',
+      anthropicApiKey: null,
+      aiModel: 'claude-3-5-haiku-latest',
+    } as never)
+    fetchMock.mockResolvedValueOnce(openAiResponse({ ok: true }))
+
+    const used = await testAiConnection('u1')
+
+    expect(used.provider).toBe('openai')
+    expect(await getAiSettings('u1')).toMatchObject({ provider: used.provider, model: used.model })
   })
 
   it('encrypts a saved key, leaves keys untouched when omitted, and clears with an empty string', async () => {
@@ -193,7 +203,7 @@ describe('findingSuggestion', () => {
       userId: 'u1',
       analysisId: 'a1',
       kind: 'finding',
-      findingKey: finding.id,
+      findingKey: expect.stringMatching(new RegExp(`^${finding.id}:[0-9a-f]{64}$`)),
       provider: 'openai',
       model: 'gpt-4o-mini',
     })
@@ -257,6 +267,55 @@ describe('findingSuggestion', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('stores one row per model, so switching models still counts toward the hourly budget', async () => {
+    for (const aiModel of ['gpt-4o-mini', 'gpt-4o']) {
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({
+        openaiApiKey: 'enc:sk-test',
+        anthropicApiKey: null,
+        aiModel,
+      } as never)
+      fetchMock.mockResolvedValueOnce(openAiResponse(suggestion))
+      await findingSuggestion('u1', 'proj', { analysisId: 'a1', findingId: finding.id })
+    }
+
+    const keys = vi
+      .mocked(prisma.aiSuggestion.upsert)
+      .mock.calls.map(([args]) => args.where.analysisId_kind_findingKey?.findingKey)
+    expect(new Set(keys).size).toBe(2)
+  })
+
+  it('stops downloading an oversized provider response', async () => {
+    let chunks = 0
+    const body = new ReadableStream({
+      pull(controller) {
+        chunks += 1
+        if (chunks > 1000) controller.close()
+        else controller.enqueue(new Uint8Array(10_000).fill(32))
+      },
+    })
+    fetchMock.mockResolvedValueOnce(new Response(body))
+
+    await expect(
+      findingSuggestion('u1', 'proj', { analysisId: 'a1', findingId: finding.id })
+    ).rejects.toMatchObject({ code: 'BAD_GATEWAY', message: expect.stringContaining('large') })
+    expect(chunks).toBeLessThan(50)
+  })
+
+  it('reads fenced JSON and rejects an unclosed fence quickly', async () => {
+    const reply = (content: string) => jsonResponse({ choices: [{ message: { content } }] })
+    fetchMock.mockResolvedValueOnce(reply('```json\n' + JSON.stringify(suggestion) + '\n```'))
+    await expect(
+      findingSuggestion('u1', 'proj', { analysisId: 'a1', findingId: finding.id })
+    ).resolves.toMatchObject({ output: suggestion })
+
+    fetchMock.mockResolvedValueOnce(reply('```' + ' '.repeat(2_000) + 'x'))
+    const started = performance.now()
+    await expect(
+      findingSuggestion('u1', 'proj', { analysisId: 'a1', findingId: finding.id })
+    ).rejects.toMatchObject({ code: 'BAD_GATEWAY' })
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   it('maps provider auth failures and malformed output to typed errors', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: { message: 'bad key' } }, 401))
     await expect(
@@ -309,7 +368,7 @@ describe('reportPlan', () => {
     expect(payload.topFindings[0].ruleId).toBe('secret-github-token')
 
     const stored = vi.mocked(prisma.aiSuggestion).upsert.mock.calls[0][0].create
-    expect(stored).toMatchObject({ kind: 'report', findingKey: '' })
+    expect(stored).toMatchObject({ kind: 'report', findingKey: expect.stringMatching(/^:[0-9a-f]{64}$/) })
   })
 
   it('rejects malformed plans', async () => {

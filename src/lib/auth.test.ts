@@ -24,6 +24,7 @@ vi.mock('@/lib/prisma', () => ({
     },
     gitHubAccount: {
       upsert: vi.fn().mockResolvedValue({ id: 'mock-gh-acc' }),
+      count: vi.fn().mockResolvedValue(0),
     },
   },
 }))
@@ -160,6 +161,33 @@ describe('authOptions callbacks', () => {
       expect(vi.mocked(prisma.user.update).mock.calls[0][0].data).toMatchObject({ githubAccessToken: null })
     })
 
+    it('keeps the stored email when GitHub does not share one', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({ id: 'u1', email: 'real@example.com' } as any)
+      vi.mocked(prisma.user.update).mockResolvedValueOnce({ id: 'u1' } as any)
+
+      await callSignIn({
+        user: { name: 'dev', email: null },
+        account: { provider: 'github', access_token: 'ghu_a' },
+        profile: { id: 1, login: 'dev' },
+      })
+
+      expect(vi.mocked(prisma.user.update).mock.calls[0][0].data.email).toBeUndefined()
+    })
+
+    it.each([[0, true], [1, false]])('with %i default connections, a new one has isDefault %s', async (defaults, isDefault) => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({ id: 'u1' } as any)
+      vi.mocked(prisma.user.update).mockResolvedValueOnce({ id: 'u1' } as any)
+      vi.mocked(prisma.gitHubAccount.count).mockResolvedValueOnce(defaults)
+
+      await callSignIn({
+        user: { name: 'dev', email: 'dev@example.com' },
+        account: { provider: 'github', access_token: 'ghu_a' },
+        profile: { id: 1, login: 'renamed' },
+      })
+
+      expect(vi.mocked(prisma.gitHubAccount.upsert).mock.calls[0][0].create.isDefault).toBe(isDefault)
+    })
+
     it('fails the sign-in when the token cannot be saved', async () => {
       vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({ id: 'u1' } as any)
       vi.mocked(prisma.user.update).mockResolvedValueOnce({ id: 'u1' } as any)
@@ -189,13 +217,18 @@ describe('authOptions callbacks', () => {
   })
 
   describe('jwt and session callbacks', () => {
-    it('preserves user id in jwt token', async () => {
-      const token = await callJwt({
-        token: {},
-        user: { id: 'user-cuid-123' },
-      })
+    it('keeps the user id of an existing token', async () => {
+      const token = await callJwt({ token: { userId: 'user-cuid-123' } })
 
       expect(token.userId).toBe('user-cuid-123')
+    })
+
+    it('fails the sign-in rather than using the GitHub id when the user lookup fails', async () => {
+      vi.mocked(prisma.user.findUnique).mockRejectedValueOnce(new Error('db down'))
+
+      await expect(
+        callJwt({ token: {}, user: { id: '12345' }, account: { provider: 'github' }, profile: { id: 12345 } })
+      ).rejects.toThrow('db down')
     })
 
     it('resolves user id strictly by githubId in jwt callback', async () => {

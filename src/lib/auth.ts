@@ -52,7 +52,8 @@ export const authOptions: NextAuthOptions = {
         if (dbUser) {
           dbUser = await prisma.user.update({
             where: { id: dbUser.id },
-            data,
+            // Without a shared email, keep the stored one instead of the placeholder.
+            data: { ...data, email: user.email ?? undefined },
           })
         } else {
           const emailOwner = await prisma.user.findUnique({
@@ -80,10 +81,11 @@ export const authOptions: NextAuthOptions = {
           avatarUrl: user.image,
           scope: account.scope || null,
         }
+        const defaults = await prisma.gitHubAccount.count({ where: { userId: dbUser.id, isDefault: true } })
         await prisma.gitHubAccount.upsert({
           where: { userId_username: { userId: dbUser.id, username: githubUsername } },
           update: connection,
-          create: { ...connection, userId: dbUser.id, username: githubUsername, isDefault: true },
+          create: { ...connection, userId: dbUser.id, username: githubUsername, isDefault: defaults === 0 },
         })
 
         return true
@@ -94,26 +96,20 @@ export const authOptions: NextAuthOptions = {
       }
     },
 
-    async jwt({ token, user, account, profile }) {
-      try {
-        if (user?.id) {
-          token.userId = user.id
-        }
-        if (account && profile) {
-          const githubProfile = profile as { id?: number | string }
-          const gId = Number(githubProfile.id)
-          if (gId && !isNaN(gId)) {
-            const dbUser = await prisma.user.findUnique({
-              where: { githubId: gId },
-              select: { id: true },
-            })
-            if (dbUser) {
-              token.userId = dbUser.id
-            }
+    // `user.id` here is GitHub's id, never ours. A failed lookup throws, so NextAuth fails the sign-in.
+    async jwt({ token, account, profile }) {
+      if (account && profile) {
+        const githubProfile = profile as { id?: number | string }
+        const gId = Number(githubProfile.id)
+        if (gId && !isNaN(gId)) {
+          const dbUser = await prisma.user.findUnique({
+            where: { githubId: gId },
+            select: { id: true },
+          })
+          if (dbUser) {
+            token.userId = dbUser.id
           }
         }
-      } catch (err) {
-        console.error('[NextAuth:jwt] Error fetching user in jwt callback:', err)
       }
       return token
     },

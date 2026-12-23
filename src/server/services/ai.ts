@@ -72,6 +72,21 @@ function modelAllowed(provider: AiProvider, model: string): boolean {
   return (AI_MODELS[provider] as readonly string[]).includes(model)
 }
 
+interface AiUser {
+  openaiApiKey: string | null
+  anthropicApiKey: string | null
+  aiModel: string | null
+}
+
+/** The provider and model that requests use: the saved model if its provider has a key, else any provider with one. */
+function resolveProvider(user: AiUser): { provider: AiProvider; model: string } | null {
+  const saved = providerForModel(user.aiModel)
+  const hasKey = { openai: Boolean(user.openaiApiKey), anthropic: Boolean(user.anthropicApiKey) }
+  if (saved && user.aiModel && hasKey[saved]) return { provider: saved, model: user.aiModel }
+  const provider = hasKey.openai ? 'openai' : hasKey.anthropic ? 'anthropic' : null
+  return provider && { provider, model: DEFAULT_AI_MODEL[provider] }
+}
+
 export async function getAiSettings(userId: string): Promise<AiSettings> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -79,17 +94,13 @@ export async function getAiSettings(userId: string): Promise<AiSettings> {
   })
   if (!user) throw new TRPCError({ code: 'NOT_FOUND', message: 'User not found.' })
 
-  const modelFromDb =
-    user.aiModel && providerForModel(user.aiModel) && modelAllowed(providerForModel(user.aiModel)!, user.aiModel)
-      ? user.aiModel
-      : null
-  const provider =
-    (modelFromDb ? providerForModel(modelFromDb) : null) ??
-    (user.openaiApiKey ? 'openai' : user.anthropicApiKey ? 'anthropic' : null)
+  const active = resolveProvider(user)
+  const saved = providerForModel(user.aiModel)
 
   return {
-    provider,
-    model: modelFromDb ?? (provider ? DEFAULT_AI_MODEL[provider] : null),
+    // With no key at all, show the saved choice.
+    provider: active?.provider ?? saved,
+    model: active?.model ?? (saved ? user.aiModel : null),
     hasOpenaiKey: Boolean(user.openaiApiKey),
     hasAnthropicKey: Boolean(user.anthropicApiKey),
   }
@@ -135,28 +146,12 @@ async function requireAiConfig(userId: string): Promise<ResolvedConfig> {
   })
   if (!user) throw new TRPCError({ code: 'NOT_FOUND', message: 'User not found.' })
 
-  const keyFor = (provider: AiProvider) => (provider === 'openai' ? user.openaiApiKey : user.anthropicApiKey)
-  const modelProvider = providerForModel(user.aiModel)
-  const provider: AiProvider | null =
-    modelProvider && keyFor(modelProvider)
-      ? modelProvider
-      : user.openaiApiKey
-        ? 'openai'
-        : user.anthropicApiKey
-          ? 'anthropic'
-          : null
-  if (!provider) {
+  const active = resolveProvider(user)
+  const encryptedKey = active?.provider === 'openai' ? user.openaiApiKey : user.anthropicApiKey
+  if (!active || !encryptedKey) {
     throw new TRPCError({
       code: 'PRECONDITION_FAILED',
       message: 'No AI provider key is configured. Add an API key in Settings → AI Advisor.',
-    })
-  }
-
-  const encryptedKey = keyFor(provider)
-  if (!encryptedKey) {
-    throw new TRPCError({
-      code: 'PRECONDITION_FAILED',
-      message: `No ${provider} API key is saved. Add one in Settings → AI Advisor.`,
     })
   }
 
@@ -170,11 +165,7 @@ async function requireAiConfig(userId: string): Promise<ResolvedConfig> {
     })
   }
 
-  const model =
-    modelProvider === provider && user.aiModel && modelAllowed(provider, user.aiModel)
-      ? user.aiModel
-      : DEFAULT_AI_MODEL[provider]
-  return { provider, model, apiKey }
+  return { ...active, apiKey }
 }
 
 interface ProviderCallInput {
@@ -201,6 +192,20 @@ function extractProviderContent(provider: AiProvider, payload: unknown): string 
     .filter((part) => part?.type === 'text' && typeof part.text === 'string')
     .map((part) => part.text)
     .join('')
+}
+
+async function readLimitedText(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
+    text += decoder.decode(part.value, { stream: true })
+    if (text.length > MAX_AI_RESPONSE_CHARS) {
+      await reader?.cancel()
+      throw new TRPCError({ code: 'BAD_GATEWAY', message: 'AI provider response was unexpectedly large.' })
+    }
+  }
+  return text + decoder.decode()
 }
 
 async function callProvider(config: ResolvedConfig, input: ProviderCallInput): Promise<string> {
@@ -246,8 +251,8 @@ async function callProvider(config: ResolvedConfig, input: ProviderCallInput): P
       })
     }
 
-    const text = await response.text()
     if (!response.ok) {
+      await response.body?.cancel()
       if (response.status === 401 || response.status === 403) {
         throw new TRPCError({
           code: 'UNAUTHORIZED',
@@ -265,10 +270,8 @@ async function callProvider(config: ResolvedConfig, input: ProviderCallInput): P
         message: `AI provider request failed (HTTP ${response.status}).`,
       })
     }
-    if (text.length > MAX_AI_RESPONSE_CHARS) {
-      throw new TRPCError({ code: 'BAD_GATEWAY', message: 'AI provider response was unexpectedly large.' })
-    }
 
+    const text = await readLimitedText(response)
     let payload: unknown
     try {
       payload = JSON.parse(text)
@@ -293,7 +296,7 @@ async function callProvider(config: ResolvedConfig, input: ProviderCallInput): P
 
 function parseProviderJson<T>(content: string, schema: z.ZodType<T>): T {
   const trimmed = content.trim()
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)
+  const fenced = trimmed.match(/^```(?:json)?([\s\S]*)```$/i)
   const raw = fenced ? fenced[1] : trimmed
   let parsed: unknown
   try {
@@ -407,14 +410,15 @@ async function generateSuggestion<T>(input: CachedSuggestionInput<T>): Promise<A
   const cacheKey = {
     analysisId: input.analysisId,
     kind: input.kind,
-    findingKey: input.findingKey,
+    // One row per distinct input, so the hourly limit counts every generated answer.
+    findingKey: `${input.findingKey}:${inputHash}`,
   }
 
   const cached = await prisma.aiSuggestion.findUnique({
     where: { analysisId_kind_findingKey: cacheKey },
-    select: { inputHash: true, output: true, provider: true, model: true },
+    select: { output: true, provider: true, model: true },
   })
-  if (cached && cached.inputHash === inputHash) {
+  if (cached) {
     return {
       output: cached.output as T,
       provider: cached.provider,
@@ -436,9 +440,7 @@ async function generateSuggestion<T>(input: CachedSuggestionInput<T>): Promise<A
     where: { analysisId_kind_findingKey: cacheKey },
     create: {
       userId: input.userId,
-      analysisId: input.analysisId,
-      kind: input.kind,
-      findingKey: input.findingKey,
+      ...cacheKey,
       inputHash,
       provider: input.config.provider,
       model: input.config.model,
