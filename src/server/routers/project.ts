@@ -3,21 +3,30 @@ import { TRPCError } from '@trpc/server'
 import { Prisma } from '@prisma/client'
 import { router, protectedProcedure } from '@/server/trpc'
 import { prisma } from '@/lib/prisma'
-import { deliverQueuedAnalysis, getProcessingHealth, QUEUE_DELIVERY_ERROR } from '@/server/services/analysis-dispatch'
+import { env } from '@/lib/env'
 import { normalizeGitHubRepoUrl } from '@/lib/github-repo'
-import { checkRateLimit } from '@/lib/redis'
+import { SCAN_CADENCES, nextScanRun } from '@/lib/workflow'
+import { setPullRequestChecks } from '@/server/services/pull-request-checks'
+import { kickAnalysisQueue } from '@/server/services/analysis-queue'
+import { getSecurityOverview } from '@/server/services/security-overview'
 import { consumeAnalysisQuota } from '@/server/services/quotas'
-import { logAuditEvent } from '@/server/services/audit'
-import { getProjectCommits } from '@/server/services/commits'
-import { getFindingCodeContext } from '@/server/services/finding-context'
 import {
   createProject,
   getProjectBySlug,
   listProjects,
   slugify,
 } from '@/server/services/project'
-import { appCache, TTL_RECENT_ANALYSES } from '@/server/services/admin-cache'
-import { requireAccessibleProject, requireProjectEditor } from '@/server/services/project-access'
+import { requireAccessibleProject } from '@/server/services/project-access'
+import {
+  listSuppressions,
+  suppressFinding,
+  unsuppressFinding,
+} from '@/server/services/suppressions'
+import { filterStoredFindings } from '@/lib/finding-suppression'
+import { compareCompletedAnalyses } from '@/server/services/analysis-diff'
+import { createShareLink, revokeShareLink } from '@/server/services/share-links'
+
+const RUNNING_STATUSES = ['queued', 'cloning', 'analyzing'] as const
 
 const repoInput = {
   name: z.string().min(1).max(80),
@@ -26,15 +35,22 @@ const repoInput = {
   repoUrl: z.string().url(),
   defaultBranch: z.string().min(1).max(100),
   repoPrivate: z.boolean(),
-  workspaceId: z.string().optional(),
 }
 
 export const projectRouter = router({
   create: protectedProcedure.input(z.object(repoInput)).mutation(async ({ ctx, input }) => {
     const userId = ctx.session.user.id
+    const repoFullName = input.repoFullName.trim()
     const existing = await prisma.project.findUnique({
-      where: { userId_repoFullName: { userId, repoFullName: input.repoFullName } },
+      where: { userId_repoFullName: { userId, repoFullName } },
+      select: { id: true, status: true },
     })
+    if (existing?.status === 'archived') {
+      throw new TRPCError({
+        code: 'CONFLICT',
+        message: 'This repository is archived. Restore it from the Projects page to keep its history.',
+      })
+    }
     if (existing) {
       throw new TRPCError({
         code: 'CONFLICT',
@@ -43,7 +59,7 @@ export const projectRouter = router({
     }
     let repoUrl: string
     try {
-      repoUrl = normalizeGitHubRepoUrl(input.repoUrl, input.repoFullName)
+      repoUrl = normalizeGitHubRepoUrl(input.repoUrl, repoFullName)
     } catch (error) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
@@ -51,72 +67,23 @@ export const projectRouter = router({
       })
     }
 
-    const { allowed: canCreateProject } = await checkRateLimit(`rate:project-create:${userId}`, 5, 3600)
-    if (!canCreateProject) {
-      throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'Project creation limit reached for this hour.' })
-    }
+    // The automatic first analysis consumes the same hourly budget as a manual
+    // scan, checked up-front so a refused request never leaves a half-initialized project.
+    await consumeAnalysisQuota(userId)
 
-    // The automatic first analysis consumes the same hourly budget as a manual scan,
-    // so creating projects cannot bypass the analysis rate limit. It is consumed
-    // up-front so a refused request never leaves a half-initialized project.
-    await consumeAnalysisQuota(userId, { workspaceId: input.workspaceId })
-
-    const project = await createProject(userId, {
-      ...input,
-      repoFullName: input.repoFullName.trim(),
-      repoUrl,
-    })
-
-    // Auto-trigger first analysis so the project doesn't sit idle
-    const analysis = await prisma.analysis.create({
+    const project = await createProject(userId, { ...input, repoFullName, repoUrl })
+    await prisma.analysis.create({
       data: { projectId: project.id, branch: input.defaultBranch, status: 'queued' },
     })
-    await deliverQueuedAnalysis('repository', analysis.id)
-
-    logAuditEvent({
-      userId,
-      projectId: project.id,
-      action: 'project.created',
-      entityType: 'project',
-      entityId: project.id,
-      metadata: { name: project.name, repoFullName: project.repoFullName },
-    }).catch(() => {})
-    appCache.clearPrefix('analyses:')
+    kickAnalysisQueue()
     return project
   }),
-  list: protectedProcedure
-    .input(z.object({ workspaceId: z.string().optional() }).optional())
-    .query(({ ctx, input }) => listProjects(ctx.session.user.id, input?.workspaceId)),
+
+  list: protectedProcedure.query(({ ctx }) => listProjects(ctx.session.user.id)),
 
   recentAnalyses: protectedProcedure.query(async ({ ctx }) => {
-    const userId = ctx.session.user.id
-    const cacheKey = `analyses:recent:${userId}`
-    const memberships = await prisma.workspaceMember.findMany({
-      where: { userId },
-      select: { workspaceId: true },
-    })
-    const workspaceIds = new Set(memberships.map((membership) => membership.workspaceId))
-    const sanitizeAccessible = (rows: any[]) => rows
-      .filter((row) => row.project.workspaceId
-        ? workspaceIds.has(row.project.workspaceId)
-        : row.project.userId === userId)
-      .map(({ project, ...row }) => ({
-        ...row,
-        project: { name: project.name, slug: project.slug, repoFullName: project.repoFullName },
-      }))
-
-    const cached = appCache.get<any[]>(cacheKey)
-    if (cached) return sanitizeAccessible(cached)
-
-    const result = await prisma.analysis.findMany({
-      where: {
-        project: {
-          OR: [
-            { userId, workspaceId: null },
-            ...(workspaceIds.size > 0 ? [{ workspaceId: { in: [...workspaceIds] } }] : []),
-          ],
-        },
-      },
+    return prisma.analysis.findMany({
+      where: { project: { userId: ctx.session.user.id } },
       orderBy: { createdAt: 'desc' },
       take: 6,
       select: {
@@ -126,12 +93,26 @@ export const projectRouter = router({
         durationMs: true,
         commitSha: true,
         overallScore: true,
-        project: { select: { name: true, slug: true, repoFullName: true, userId: true, workspaceId: true } },
+        pullRequestNumber: true,
+        project: { select: { name: true, slug: true, repoFullName: true } },
       },
     })
+  }),
 
-    appCache.set(cacheKey, result, TTL_RECENT_ANALYSES)
-    return sanitizeAccessible(result)
+  securityOverview: protectedProcedure.query(({ ctx }) => getSecurityOverview(ctx.session.user.id)),
+
+  /** Small enough to poll: the full report is only refetched when the status changes. */
+  scanStatus: protectedProcedure.input(z.object({ slug: z.string() })).query(async ({ ctx, input }) => {
+    const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+    const scan = await prisma.analysis.findFirst({
+      where: { projectId: project.id, pullRequestNumber: null },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, status: true, startedAt: true, commitSha: true, metrics: true },
+    })
+    if (!scan) return null
+    const { metrics, ...status } = scan
+    const progress = (metrics as { progress?: { step?: string } } | null)?.progress
+    return { ...status, metrics: progress ? { progress } : null }
   }),
 
   bySlug: protectedProcedure
@@ -139,102 +120,35 @@ export const projectRouter = router({
     .query(async ({ ctx, input }) => {
       const project = await getProjectBySlug(ctx.session.user.id, slugify(input.slug))
       if (!project) throw new TRPCError({ code: 'NOT_FOUND' })
-      return project
+      return { ...project, prChecksAvailable: Boolean(env.GITHUB_WEBHOOK_SECRET) }
     }),
 
-  pullRequests: protectedProcedure
-    .input(z.object({ slug: z.string().min(1).max(100) }))
-    .query(async ({ ctx, input }) => {
+  setSchedule: protectedProcedure
+    .input(
+      z.object({
+        slug: z.string(),
+        enabled: z.boolean(),
+        cadence: z.enum(SCAN_CADENCES),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
       const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
-      const rows = await prisma.pullRequestAnalysis.findMany({
-        where: { projectId: project.id },
-        orderBy: { updatedAt: 'desc' },
-        take: 50,
-        select: {
-          id: true,
-          number: true,
-          title: true,
-          baseBranch: true,
-          headBranch: true,
-          baseSha: true,
-          headSha: true,
-          status: true,
-          analysisId: true,
-          checkUrl: true,
-          checkError: true,
-          errorMessage: true,
-          createdAt: true,
-          completedAt: true,
-          analysis: { select: { overallScore: true, findings: true } },
+      return prisma.project.update({
+        where: { id: project.id },
+        data: {
+          scanEnabled: input.enabled,
+          scanCadence: input.cadence,
+          nextScanAt: input.enabled ? nextScanRun(new Date(), input.cadence) : null,
         },
-      })
-      return rows.map((row) => {
-        const findings = Array.isArray(row.analysis?.findings) ? row.analysis.findings : []
-        const visible = findings.filter((value) => value && typeof value === 'object' && !Array.isArray(value) && !(value as { policySuppressed?: unknown }).policySuppressed)
-        return {
-          id: row.id,
-          number: row.number,
-          title: row.title,
-          baseBranch: row.baseBranch,
-          headBranch: row.headBranch,
-          baseSha: row.baseSha,
-          headSha: row.headSha,
-          status: row.status,
-          analysisId: row.analysisId,
-          checkUrl: row.checkUrl,
-          checkError: row.checkError,
-          errorMessage: row.errorMessage,
-          createdAt: row.createdAt,
-          completedAt: row.completedAt,
-          overallScore: row.analysis?.overallScore ?? null,
-          findingsCount: visible.length,
-          criticalCount: visible.filter((value) => (value as { severity?: unknown }).severity === 'critical').length,
-          warningCount: visible.filter((value) => (value as { severity?: unknown }).severity === 'warning').length,
-        }
+        select: { scanEnabled: true, scanCadence: true, nextScanAt: true },
       })
     }),
 
-  supplyChain: protectedProcedure
-    .input(z.object({ slug: z.string().min(1).max(100) }))
-    .query(async ({ ctx, input }) => {
+  setPrChecks: protectedProcedure
+    .input(z.object({ slug: z.string(), enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
       const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
-      const analysis = await prisma.analysis.findFirst({
-        where: { projectId: project.id, status: 'completed' },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, dependencyInventory: true, dependencyAdvisories: true, sbom: true },
-      })
-      if (!analysis) return { analysisId: null, inventory: null, advisories: null, sbomAvailable: false }
-      const inventory = analysis.dependencyInventory && typeof analysis.dependencyInventory === 'object'
-        ? analysis.dependencyInventory as Record<string, unknown>
-        : null
-      const advisoryReport = analysis.dependencyAdvisories && typeof analysis.dependencyAdvisories === 'object'
-        ? analysis.dependencyAdvisories as Record<string, unknown>
-        : null
-      return {
-        analysisId: analysis.id,
-        inventory: inventory ? {
-          version: inventory.version,
-          ecosystems: inventory.ecosystems,
-          lockfiles: inventory.lockfiles,
-          directCount: inventory.directCount,
-          transitiveCount: inventory.transitiveCount,
-          complete: inventory.complete,
-          truncated: inventory.truncated,
-          packages: Array.isArray(inventory.packages) ? inventory.packages.slice(0, 250) : [],
-          packagesTruncated: Array.isArray(inventory.packages) && inventory.packages.length > 250,
-        } : null,
-        advisories: advisoryReport ? {
-          status: advisoryReport.status,
-          source: advisoryReport.source,
-          checkedAt: advisoryReport.checkedAt,
-          queriedCount: advisoryReport.queriedCount,
-          advisoryCount: advisoryReport.advisoryCount,
-          error: advisoryReport.error,
-          advisories: Array.isArray(advisoryReport.advisories) ? advisoryReport.advisories.slice(0, 100) : [],
-          advisoriesTruncated: Array.isArray(advisoryReport.advisories) && advisoryReport.advisories.length > 100,
-        } : null,
-        sbomAvailable: Boolean(analysis.sbom),
-      }
+      await setPullRequestChecks(ctx.session.user.id, project, input.enabled)
     }),
 
   update: protectedProcedure
@@ -248,121 +162,126 @@ export const projectRouter = router({
     .mutation(async ({ ctx, input }) => {
       const { slug, ...data } = input
       const project = await requireAccessibleProject(ctx.session.user.id, slug)
-      await requireProjectEditor(ctx.session.user.id, project)
-      const updated = await prisma.project.update({ where: { id: project.id }, data })
-      appCache.clearPrefix('projects:')
-      appCache.clearPrefix('project:')
-      return updated
+      return prisma.project.update({ where: { id: project.id }, data })
     }),
 
   archive: protectedProcedure
     .input(z.object({ slug: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
-      await requireProjectEditor(ctx.session.user.id, project)
-      const updated = await prisma.project.update({
+      return prisma.project.update({
         where: { id: project.id },
-        data: { status: 'archived' },
+        data: { status: 'archived', scanEnabled: false, nextScanAt: null },
       })
-      appCache.clearPrefix('projects:')
-      appCache.clearPrefix('project:')
-      appCache.clearPrefix('analyses:')
-      logAuditEvent({
-        userId: ctx.session.user.id,
-        projectId: project.id,
-        workspaceId: project.workspaceId,
-        action: 'project.archived',
-        entityType: 'project',
-        entityId: project.id,
-      }).catch(() => {})
-      return updated
+    }),
+
+  archived: protectedProcedure.query(({ ctx }) =>
+    prisma.project.findMany({
+      where: { userId: ctx.session.user.id, status: 'archived' },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, slug: true, name: true, repoFullName: true },
+    })
+  ),
+
+  restore: protectedProcedure.input(z.object({ slug: z.string() })).mutation(async ({ ctx, input }) => {
+    const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+    return prisma.project.update({ where: { id: project.id }, data: { status: 'active' }, select: { slug: true } })
+  }),
+
+  /** Permanent: cascades to every report, suppression, and share link. */
+  remove: protectedProcedure
+    .input(z.object({ slug: z.string(), confirmRepo: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+      if (input.confirmRepo !== project.repoFullName) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'The repository name does not match.' })
+      }
+      await prisma.project.delete({ where: { id: project.id } })
     }),
 
   analyze: protectedProcedure
     .input(z.object({ slug: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
-      await requireProjectEditor(ctx.session.user.id, project)
+      const userId = ctx.session.user.id
+      const project = await requireAccessibleProject(userId, input.slug)
+
+      if (project.status === 'archived') {
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Restore this project before scanning it again.' })
+      }
 
       const existingRunning = await prisma.analysis.findFirst({
-        where: { projectId: project.id, status: { in: ['queued', 'cloning', 'analyzing'] } },
-        select: { id: true, createdAt: true },
-      })
-      if (existingRunning) {
-        throw new TRPCError({ code: 'CONFLICT', message: 'An analysis is already waiting or running. Use Retry delivery to repair a queued scan without starting a duplicate.' })
-      }
-
-      // Shared hourly analysis budget (also consumed by project-create auto-analysis).
-      await consumeAnalysisQuota(ctx.session.user.id, { workspaceId: project.workspaceId })
-
-      const analysis = await (async () => {
-        try {
-          return await prisma.$transaction(async (tx) => {
-            const runningInTx = await tx.analysis.findFirst({
-              where: { projectId: project.id, status: { in: ['queued', 'cloning', 'analyzing'] } },
-              select: { id: true, createdAt: true },
-            })
-            if (runningInTx) {
-              throw new TRPCError({ code: 'CONFLICT', message: 'An analysis is already waiting or running. Use Retry delivery to repair a queued scan without starting a duplicate.' })
-            }
-            return tx.analysis.create({
-              data: { projectId: project.id, branch: project.defaultBranch, status: 'queued' },
-            })
-          }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
-        } catch (error) {
-          if (error instanceof TRPCError) throw error
-          if ((error as { code?: string })?.code === 'P2034') {
-            throw new TRPCError({ code: 'CONFLICT', message: 'Another analysis was queued at the same time.' })
-          }
-          throw error
-        }
-      })()
-      await deliverQueuedAnalysis('repository', analysis.id)
-
-      logAuditEvent({
-        userId: ctx.session.user.id,
-        projectId: project.id,
-        action: 'analysis.triggered',
-        entityType: 'analysis',
-        entityId: analysis.id,
-        metadata: { branch: project.defaultBranch },
-      }).catch(() => {})
-
-      appCache.clearPrefix('projects:')
-      appCache.clearPrefix('analyses:')
-      return analysis
-    }),
-
-  processingHealth: protectedProcedure
-    .input(z.object({ slug: z.string() }))
-    .query(async ({ ctx, input }) => {
-      const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
-      let canRetry = true
-      try { await requireProjectEditor(ctx.session.user.id, project) } catch (error) {
-        if (!(error instanceof TRPCError) || error.code !== 'FORBIDDEN') throw error
-        canRetry = false
-      }
-      return { ...await getProcessingHealth('repository'), canRetry }
-    }),
-
-  retryQueued: protectedProcedure
-    .input(z.object({ slug: z.string(), analysisId: z.string() }))
-    .mutation(async ({ ctx, input }) => {
-      const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
-      await requireProjectEditor(ctx.session.user.id, project)
-      const analysis = await prisma.analysis.findFirst({
-        where: { id: input.analysisId, projectId: project.id, status: 'queued' },
+        where: { projectId: project.id, pullRequestNumber: null, status: { in: [...RUNNING_STATUSES] } },
         select: { id: true },
       })
-      if (!analysis) throw new TRPCError({ code: 'CONFLICT', message: 'This scan is no longer queued. Refresh to see its current status.' })
-      const { allowed } = await checkRateLimit(`rate:analysis-repair:${ctx.session.user.id}`, 6, 60)
-      if (!allowed) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: 'Please wait a minute before retrying delivery again.' })
-      if (!await deliverQueuedAnalysis('repository', analysis.id)) {
-        throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: QUEUE_DELIVERY_ERROR })
+      if (existingRunning) {
+        throw new TRPCError({ code: 'CONFLICT', message: 'An analysis is already queued or running for this project.' })
       }
-      appCache.clearPrefix('project:')
-      return { analysisId: analysis.id }
+
+      await consumeAnalysisQuota(userId)
+
+      try {
+        const analysis = await prisma.$transaction(async (tx) => {
+          const runningInTx = await tx.analysis.findFirst({
+            where: { projectId: project.id, pullRequestNumber: null, status: { in: [...RUNNING_STATUSES] } },
+            select: { id: true },
+          })
+          if (runningInTx) {
+            throw new TRPCError({ code: 'CONFLICT', message: 'An analysis is already queued or running for this project.' })
+          }
+          return tx.analysis.create({
+            data: { projectId: project.id, branch: project.defaultBranch, status: 'queued' },
+          })
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+        kickAnalysisQueue()
+        return analysis
+      } catch (error) {
+        if (error instanceof TRPCError) throw error
+        if ((error as { code?: string })?.code === 'P2034') {
+          throw new TRPCError({ code: 'CONFLICT', message: 'Another analysis was queued at the same time.' })
+        }
+        throw error
+      }
     }),
+
+  suppressions: protectedProcedure
+    .input(z.object({ slug: z.string() }))
+    .query(({ ctx, input }) => listSuppressions(ctx.session.user.id, input.slug)),
+
+  suppressFinding: protectedProcedure
+    .input(
+      z.object({
+        slug: z.string(),
+        ruleId: z.string().min(1).max(160),
+        file: z.string().min(1).max(500).optional(),
+        reason: z.string().max(300).optional(),
+      })
+    )
+    .mutation(({ ctx, input }) => {
+      const { slug, ...data } = input
+      return suppressFinding(ctx.session.user.id, slug, data)
+    }),
+
+  unsuppressFinding: protectedProcedure
+    .input(z.object({ slug: z.string(), id: z.string().min(1) }))
+    .mutation(({ ctx, input }) => unsuppressFinding(ctx.session.user.id, input.slug, input.id)),
+
+  compare: protectedProcedure
+    .input(z.object({ slug: z.string(), analysisId: z.string() }))
+    .query(({ ctx, input }) =>
+      compareCompletedAnalyses(ctx.session.user.id, input.slug, input.analysisId)
+    ),
+
+  createShareLink: protectedProcedure
+    .input(z.object({ slug: z.string(), analysisId: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      createShareLink(ctx.session.user.id, input.slug, input.analysisId)
+    ),
+
+  revokeShareLink: protectedProcedure
+    .input(z.object({ slug: z.string(), analysisId: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      revokeShareLink(ctx.session.user.id, input.slug, input.analysisId)
+    ),
 
   analysisReport: protectedProcedure
     .input(z.object({ slug: z.string(), analysisId: z.string() }))
@@ -374,6 +293,7 @@ export const projectRouter = router({
           id: true,
           status: true,
           branch: true,
+          pullRequestNumber: true,
           commitSha: true,
           overallScore: true,
           architectureScore: true,
@@ -390,6 +310,7 @@ export const projectRouter = router({
           designSystem: true,
           durationMs: true,
           errorMessage: true,
+          shareTokenHash: true,
           createdAt: true,
           completedAt: true,
         },
@@ -397,30 +318,15 @@ export const projectRouter = router({
       if (!analysis) {
         throw new TRPCError({ code: 'NOT_FOUND', message: 'Historical report not found or analysis did not complete.' })
       }
-      return analysis
-    }),
-
-  findingContext: protectedProcedure
-    .input(
-      z.object({
-        slug: z.string(),
-        analysisId: z.string(),
-        fingerprint: z.string().min(1).max(200),
+      const suppressions = await prisma.findingSuppression.findMany({
+        where: { projectId: project.id },
+        select: { ruleId: true, file: true },
       })
-    )
-    .query(async ({ ctx, input }) => {
-      return getFindingCodeContext(ctx.session.user.id, input)
-    }),
-
-  commits: protectedProcedure
-    .input(
-      z.object({
-        slug: z.string(),
-        branch: z.string().optional(),
-      })
-    )
-    .query(async ({ ctx, input }) => {
-      return getProjectCommits(ctx.session.user.id, slugify(input.slug), input.branch)
+      const { shareTokenHash, ...report } = analysis
+      return {
+        ...report,
+        findings: filterStoredFindings(analysis.findings, suppressions),
+        shareEnabled: Boolean(shareTokenHash),
+      }
     }),
 })
-

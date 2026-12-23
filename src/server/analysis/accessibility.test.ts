@@ -24,4 +24,18 @@ describe('source-level accessibility checks', () => {
     expect(findings.map((finding) => finding.ruleId)).toEqual(['a11y-button-name'])
     expect(findings[0].line).toBe(4)
   })
+
+  it('accepts a button whose text comes from an expression', () => {
+    const findings = accessibilityFindings([
+      '<button>{children}</button>',
+      "<button>{busy ? <Spinner /> : 'Save'}</button>",
+      '<button>{open ? <X /> : <Menu />}</button>',
+      '<button>{/* icon */}<Icon /></button>',
+    ].join('\n'), 'src/button.tsx')
+    expect(findings.map((finding) => finding.line)).toEqual([3, 4])
+  })
+
+  it('ignores markup inside tests', () => {
+    expect(accessibilityFindings('<img src="/a.png">', 'tests/email.test.js')).toEqual([])
+  })
 })

@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { createIgnoreMatcher, parseIgnoreRules, type IgnoreRule } from './glob'
 
 export const DEFAULT_MAX_FILE_SIZE_BYTES = 100 * 1024
 
@@ -7,10 +8,43 @@ export const IGNORED = new Set([
   '.git', 'node_modules', '.next', '.turbo', 'dist', 'build', 'out',
   '.cache', 'coverage', '.nuxt', '.output', '.svelte-kit', '.expo',
   '.vercel', '__pycache__', '.venv', 'venv', 'target',
+  'vendor', 'bower_components', '.pnpm-store', '.yarn', '.gradle', '.idea', '.vscode',
 ])
 
-const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'])
+/** Dot-directories are tooling state by convention, not reviewable source. `.github`
+ *  is the exception: CI configuration is part of the repository's real surface. */
+const DOT_DIR_ALLOWLIST = new Set(['.github'])
+
+function isIgnoredDirectory(name: string): boolean {
+  if (IGNORED.has(name)) return true
+  return name.startsWith('.') && !DOT_DIR_ALLOWLIST.has(name)
+}
+
+/** Ordered rules from the repository's root `.gitignore` (64 KiB bound). */
+export function readGitignoreRules(rootDir: string): IgnoreRule[] {
+  const text = readText(path.join(rootDir, '.gitignore'), 64 * 1024)
+  if (text == null) return []
+  return parseIgnoreRules(text.split(/\r?\n/), { allowNegations: true })
+}
+
+const SOURCE_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.py', '.go'])
 const AST_EXT = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'])
+
+/**
+ * Languages the stack detector recognizes but the pipeline cannot parse.
+ * They are counted so a report can say what it did not analyze, instead of silently
+ * returning a clean result for a repository it never read.
+ */
+const FOREIGN_SOURCE_EXT = new Set([
+  '.rs', '.rb', '.php', '.java', '.kt', '.kts', '.cs', '.swift',
+  '.c', '.h', '.cc', '.cpp', '.hpp', '.m', '.mm', '.scala', '.ex', '.exs',
+  '.dart', '.lua', '.pl', '.r', '.jl', '.hs', '.clj', '.erl', '.zig',
+])
+
+/** A source file in a language this engine cannot AST-analyze. */
+export function isForeignSourceFile(file: string): boolean {
+  return FOREIGN_SOURCE_EXT.has(path.extname(file).toLowerCase())
+}
 
 export interface FileEntry {
   path: string
@@ -29,6 +63,8 @@ export interface InventoryLimits {
   maxFiles?: number
   maxRepoBytes?: number
   maxDepth?: number
+  /** Extra exclusion patterns (gitignore syntax, no negations), e.g. `.arbor.json` ignore. */
+  ignore?: string[]
 }
 
 export class AnalysisLimitError extends Error {
@@ -47,6 +83,12 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
   const maxRepoBytes = limits.maxRepoBytes ?? Number.POSITIVE_INFINITY
   const maxDepth = limits.maxDepth ?? 64
   const root = path.resolve(rootDir)
+  const ignoreMatcher = createIgnoreMatcher([
+    ...readGitignoreRules(root),
+    ...parseIgnoreRules(limits.ignore ?? [], { allowNegations: false }),
+  ])
+  const relativeToRoot = (absolutePath: string) =>
+    path.relative(root, absolutePath).split(path.sep).join('/')
   const files: FileEntry[] = []
   const pending: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
   let repoBytes = 0
@@ -65,10 +107,12 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
 
     const childDirs: string[] = []
     for (const entry of entries) {
-      if (IGNORED.has(entry.name) || entry.isSymbolicLink()) continue
+      if (entry.isSymbolicLink()) continue
       const absolutePath = path.join(current.dir, entry.name)
 
       if (entry.isDirectory()) {
+        if (isIgnoredDirectory(entry.name)) continue
+        if (ignoreMatcher(relativeToRoot(absolutePath), true)) continue
         if (current.depth >= maxDepth) {
           truncated = true
         } else {
@@ -77,6 +121,9 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
         continue
       }
       if (!entry.isFile()) continue
+      if (IGNORED.has(entry.name)) continue
+      const relativePath = relativeToRoot(absolutePath)
+      if (ignoreMatcher(relativePath, false)) continue
 
       discoveredFilesAtLeast++
       if (files.length >= maxFiles) {
@@ -103,7 +150,7 @@ export function collectFiles(rootDir: string, limits: InventoryLimits = {}): Fil
 
       files.push({
         path: absolutePath,
-        relativePath: path.relative(root, absolutePath).split(path.sep).join('/'),
+        relativePath,
         sizeBytes,
       })
     }

@@ -11,28 +11,29 @@ const FRAMEWORKS: [string, string][] = [
   ['@remix-run/react', 'Remix'],
   ['remix', 'Remix'],
   ['astro', 'Astro'],
-  ['vite', 'Vite'],
   ['react', 'React'],
   ['vue', 'Vue'],
+  ['@angular/core', 'Angular'],
   ['angular', 'Angular'],
+  ['solid-js', 'Solid'],
+  ['gatsby', 'Gatsby'],
+  ['vite', 'Vite'],
   ['hono', 'Hono'],
   ['express', 'Express'],
   ['fastify', 'Fastify'],
-  ['nestjs', 'NestJS'],
-  ['solid-js', 'Solid'],
-  ['gatsby', 'Gatsby'],
+  ['@nestjs/core', 'NestJS'],
 ]
 
 const DATABASES: [RegExp, string][] = [
-  [/@prisma\/client/, 'Prisma'],
-  [/drizzle-orm/, 'Drizzle ORM'],
-  [/@supabase\/supabase-js/, 'Supabase'],
-  [/pg\b/, 'PostgreSQL'],
-  [/mysql2?/, 'MySQL'],
-  [/mongoose/, 'MongoDB (Mongoose)'],
-  [/mongodb/, 'MongoDB'],
-  [/better-sqlite3|sqlite3|@libsql\/client/, 'SQLite'],
-  [/redis|@upstash\/redis|ioredis/, 'Redis'],
+  [/^@prisma\/client$/, 'Prisma'],
+  [/^drizzle-orm$/, 'Drizzle ORM'],
+  [/^@supabase\/supabase-js$/, 'Supabase'],
+  [/^pg$/, 'PostgreSQL'],
+  [/^mysql2?$/, 'MySQL'],
+  [/^mongoose$/, 'MongoDB (Mongoose)'],
+  [/^mongodb$/, 'MongoDB'],
+  [/^(?:better-sqlite3|sqlite3|@libsql\/client)$/, 'SQLite'],
+  [/^(?:redis|ioredis|@upstash\/redis)$/, 'Redis'],
 ]
 
 const TESTING: [RegExp, string][] = [
@@ -46,7 +47,7 @@ const TESTING: [RegExp, string][] = [
 
 const UI: [RegExp, string][] = [
   [/tailwindcss/, 'Tailwind CSS'],
-  [/class-variance-authority/, 'shadcn/ui'],
+  [/class-variance-authority/, 'cva'],
   [/radix-ui/, 'Radix UI'],
   [/lucide-react/, 'Lucide Icons'],
   [/framer-motion/, 'Framer Motion'],
@@ -86,7 +87,6 @@ export function detectTechStack(dir: string, files: string[] = listFiles(dir)): 
   const pkg = readJson(dir, 'package.json')
   const deps = { ...((pkg?.dependencies as object) ?? {}), ...((pkg?.devDependencies as object) ?? {}) }
   const depNames = Object.keys(deps)
-  const depStr = depNames.join(' ')
 
   const languages = new Set<string>()
   const extensionCount: Record<string, number> = {}
@@ -101,18 +101,22 @@ export function detectTechStack(dir: string, files: string[] = listFiles(dir)): 
   }
 
   const match = (list: [RegExp, string][]) =>
-    list.filter(([re]) => re.test(depStr)).map(([, name]) => name)
+    list.filter(([re]) => depNames.some((dep) => re.test(dep))).map(([, name]) => name)
 
-  const locked = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb']
-    .find((l) => files.includes(path.join(dir, l)))
+  const locked = ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', 'bun.lock']
+    .find((l) => files.some((f) => path.resolve(f) === path.resolve(dir, l)))
 
   const packageManager =
     locked === 'package-lock.json' ? 'npm'
     : locked === 'yarn.lock' ? 'yarn'
     : locked === 'pnpm-lock.yaml' ? 'pnpm'
-    : locked === 'bun.lockb' ? 'bun' : null
+    : locked === 'bun.lockb' || locked === 'bun.lock' ? 'bun' : null
 
   const framework = FRAMEWORKS.find(([name]) => depNames.includes(name))?.[1] ?? null
+  const ui = new Set(match(UI))
+  if (files.some((f) => path.resolve(f) === path.resolve(dir, 'components.json'))) {
+    ui.add('shadcn/ui')
+  }
 
   return {
     languages: [...languages].sort((a, b) => (extensionCount[b] ?? 0) - (extensionCount[a] ?? 0)),
@@ -120,7 +124,7 @@ export function detectTechStack(dir: string, files: string[] = listFiles(dir)): 
     packageManager,
     databases: [...new Set(match(DATABASES))],
     testing: [...new Set(match(TESTING))],
-    ui: [...new Set(match(UI))],
+    ui: [...ui],
     keyDeps: depNames.slice(0, 12),
     typescript: (extensionCount.TypeScript ?? 0) > 0,
     monorepo: Boolean(pkg?.workspaces) || fs.existsSync(path.join(dir, 'pnpm-workspace.yaml')),

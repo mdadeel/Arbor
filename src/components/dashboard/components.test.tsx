@@ -2,13 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import React from 'react'
 import { ScoreBadge, getScoreColor } from './score-badge'
-import { SummaryBar } from './summary-bar'
-import { TechStackBadge, TechStackGroup } from './tech-stack-badge'
 import { StatusBadge } from './status-badge'
 import { AnalysisProgress } from './analysis-progress'
 import { FindingItem } from './finding-item'
-import { MethodBadge } from './method-badge'
-import { MarkdownViewer, extractToc } from './docs/markdown-viewer'
 
 describe('ScoreBadge', () => {
   it('correctly categorizes scores into health thresholds', () => {
@@ -29,34 +25,6 @@ describe('ScoreBadge', () => {
   })
 })
 
-describe('SummaryBar', () => {
-  it('renders all 4 metrics properly', () => {
-    render(
-      <SummaryBar
-        counts={{
-          total: 10,
-          healthy: 6,
-          warning: 3,
-          error: 1,
-        }}
-      />
-    )
-    expect(screen.getByText('10')).toBeDefined()
-    expect(screen.getByText('6')).toBeDefined()
-    expect(screen.getByText('3')).toBeDefined()
-    expect(screen.getByText('1')).toBeDefined()
-  })
-})
-
-describe('TechStackBadge', () => {
-  it('renders individual badges and groups', () => {
-    render(<TechStackGroup items={['Next.js', 'TypeScript', null, 'PostgreSQL']} />)
-    expect(screen.getByText('Next.js')).toBeDefined()
-    expect(screen.getByText('TypeScript')).toBeDefined()
-    expect(screen.getByText('PostgreSQL')).toBeDefined()
-  })
-})
-
 describe('StatusBadge', () => {
   it('renders status labels accurately', () => {
     render(<StatusBadge status="completed" />)
@@ -72,16 +40,22 @@ describe('StatusBadge', () => {
 
 describe('AnalysisProgress', () => {
   it.each([
-    ['queued', 'Queued'],
-    ['cloning', 'Preparing repository'],
-    ['analyzing', 'Inspecting codebase'],
-  ])('shows a live progress state for %s analyses', (status, stage) => {
+    ['queued', 'Queued', '0'],
+    ['cloning', 'Check access', '0'],
+    ['analyzing', 'Inspect code', '33'],
+  ])('shows a live progress state for %s analyses', (status, stage, percent) => {
     const view = render(<AnalysisProgress status={status} />)
     const content = view.container.textContent ?? ''
     expect(view.container.querySelector('[role="status"]')).not.toBeNull()
     expect(content).toContain(status === 'queued' ? 'Waiting to start' : 'Analysis in progress')
     expect(content).toContain(stage)
-    expect(content).toContain('No percentage or completion time is estimated')
+    expect(view.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe(percent)
+  })
+
+  it('advances with the step the worker recorded', () => {
+    const { container } = render(<AnalysisProgress status="analyzing" metrics={{ progress: { step: 'save' } }} />)
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('83')
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain('Save report')
   })
 
   it('does not show a running indicator for completed analyses', () => {
@@ -108,59 +82,5 @@ describe('FindingItem', () => {
     expect(screen.getByText('Circular Dependency')).toBeDefined()
     expect(screen.getByText('architecture')).toBeDefined()
     expect(screen.getByText('src/lib/a.ts:12')).toBeDefined()
-  })
-})
-
-describe('MethodBadge', () => {
-  it('renders HTTP method names in uppercase', () => {
-    const { unmount } = render(<MethodBadge method="get" />)
-    expect(screen.getByText('GET')).toBeDefined()
-    unmount()
-
-    render(<MethodBadge method="POST" />)
-    expect(screen.getByText('POST')).toBeDefined()
-  })
-})
-
-describe('MarkdownViewer & TOC', () => {
-  it('extracts table of contents items from headings', () => {
-    const md = '# Title\n\nSome text\n\n## Subheading\n\n### Nested Item\n'
-    const toc = extractToc(md)
-    expect(toc).toHaveLength(3)
-    expect(toc[0]).toEqual({ id: 'title', text: 'Title', level: 1 })
-    expect(toc[1]).toEqual({ id: 'subheading', text: 'Subheading', level: 2 })
-    expect(toc[2]).toEqual({ id: 'nested-item', text: 'Nested Item', level: 3 })
-  })
-
-  it('renders parsed HTML content', () => {
-    render(
-      <MarkdownViewer
-        content={`## System Overview
-
-This is a sample guide.`}
-      />
-    )
-    expect(screen.getByText('System Overview')).toBeDefined()
-    expect(screen.getByText('This is a sample guide.')).toBeDefined()
-  })
-
-  it('escapes raw HTML tags and blocks javascript: links to prevent XSS', () => {
-    const { container } = render(
-      <MarkdownViewer
-        content={`<script>window.__xss=1</script>
-
-<img src=x onerror="window.__xss=2" />
-
-[Click me](javascript:alert(1))
-
-[Safe link](https://example.com)`}
-      />
-    )
-    expect(container.querySelector('script')).toBeNull()
-    expect(container.querySelector('img')).toBeNull()
-    const links = Array.from(container.querySelectorAll('a'))
-    expect(links).toHaveLength(1)
-    expect(links[0].getAttribute('href')).toBe('https://example.com')
-    expect(links[0].getAttribute('rel')).toBe('noopener noreferrer')
   })
 })

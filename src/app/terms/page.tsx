@@ -13,7 +13,7 @@ const sections: LegalSection[] = [
     id: 'agreement',
     heading: 'Agreement to these terms',
     paragraphs: [
-      'By creating an account or using Arbor, you agree to these terms. If you use Arbor for a team or organization, you confirm that you are allowed to accept these terms on its behalf. If you do not agree, do not use Arbor.',
+      'By creating an account or using Arbor, you agree to these terms. If you do not agree, do not use Arbor.',
     ],
   },
   {
@@ -27,7 +27,7 @@ const sections: LegalSection[] = [
     id: 'accounts',
     heading: 'Accounts and GitHub access',
     paragraphs: [
-      'You sign in with GitHub. You are responsible for your account and for any activity under it. Arbor requests the GitHub scopes described in our Privacy Policy. You must have the right to access any repository you connect, and you must keep your GitHub credentials confidential.',
+      'You sign in with GitHub. You are responsible for your account and for any activity under it. Arbor requests the GitHub permissions described in our Privacy Policy. You must have the right to access any repository you connect, and you must keep your GitHub credentials confidential.',
     ],
   },
   {
@@ -42,24 +42,24 @@ const sections: LegalSection[] = [
     ],
   },
   {
-    id: 'plans',
-    heading: 'Plans, limits, and waitlist',
+    id: 'limits',
+    heading: 'Free service and usage limits',
     paragraphs: [
-      'The Community plan is free. Each account can run up to 10 audits per hour across all of its repositories. Limits may change, and we will tell you in advance when a change affects existing use. Teams features are in development and are not available yet. Joining the waitlist does not commit you to a purchase, and we do not promise a launch date or pricing.',
+      'Arbor is free to use. Each account can run up to 10 audits per hour across all of its repositories. Limits may change, and we will tell you in advance when a change affects existing use.',
     ],
   },
   {
     id: 'your-content',
     heading: 'Your content',
     paragraphs: [
-      'You keep ownership of your repositories, documentation, and other content. You give Arbor permission to process that content only as needed to provide the service to you, such as cloning a repository for an audit and storing the resulting report. Arbor deletes temporary working copies when processing finishes.',
+      'You keep ownership of your repositories and other content you connect. You give Arbor permission to process that content only as needed to provide the service to you, such as cloning a repository for an audit and storing the resulting report. Arbor deletes temporary working copies when processing finishes.',
     ],
   },
   {
     id: 'third-parties',
     heading: 'Third-party services',
     paragraphs: [
-      'Arbor relies on third parties, including GitHub and, if you enable it, an AI provider you supply a key for. Their terms and availability apply to your use of them. Arbor is not responsible for third-party services.',
+      'Arbor relies on GitHub for authentication and repository access. GitHub’s terms and availability apply to your use of GitHub. Arbor is not responsible for third-party services.',
     ],
   },
   {
@@ -110,7 +110,7 @@ export default function TermsPage() {
   return (
     <LegalDocument
       title="Terms of Service"
-      intro="These terms govern your use of Arbor, including what the audits do and do not guarantee, the free plan’s limits, and how your content is handled."
+      intro="These terms govern your use of Arbor, including what the audits do and do not guarantee, the free service’s limits, and how your content is handled."
       sections={sections}
     />
   )

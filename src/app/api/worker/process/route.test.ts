@@ -1,128 +1,151 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const m = vi.hoisted(() => ({
-  analysis: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
-  system: { findFirst: vi.fn() }, project: { update: vi.fn() }, transaction: vi.fn(),
-  recover: vi.fn(), enqueue: vi.fn(), reconcile: vi.fn(), processSystem: vi.fn(), clone: vi.fn(), run: vi.fn(),
+  analysis: { updateMany: vi.fn(), findFirst: vi.fn() },
+  pickNext: vi.fn(),
+  process: vi.fn(),
+  scheduled: vi.fn(),
 }))
-vi.mock('@/lib/env', () => ({ env: { CRON_SECRET: 'cron-test', ANALYSIS_TIMEOUT_MS: 300_000 } }))
-vi.mock('@/lib/prisma', () => ({ prisma: { analysis: m.analysis, systemAnalysis: m.system, project: m.project, $transaction: m.transaction } }))
-vi.mock('@/worker/recovery', () => ({ recoverInterruptedAnalyses: m.recover }))
-vi.mock('@/server/services/analysis-dispatch', () => ({ reconcileQueuedAnalyses: m.reconcile }))
-vi.mock('@/server/services/insights', () => ({ enqueueDueScheduledScans: m.enqueue }))
-vi.mock('@/server/services/system-group', () => ({ processSystemAnalysis: m.processSystem }))
-vi.mock('@/server/analysis', () => ({ ANALYSIS_VERSION: 'test', runAnalysis: m.run }))
-vi.mock('@/server/analysis/options', () => ({ analysisOptionsFromEnv: (timeoutMs: number) => ({ timeoutMs }) }))
-vi.mock('@/server/services/clone', () => ({ cloneRepo: m.clone, repoDirFor: () => '/unused' }))
-vi.mock('@/server/services/github', () => ({ resolveGitHubToken: async () => ({ token: null }) }))
-vi.mock('@/server/services/pull-request-checks', () => ({ startPullRequestCheck: vi.fn(), completePullRequestCheck: vi.fn(), failPullRequestAnalysis: vi.fn() }))
-vi.mock('@/server/services/notifications', () => ({ notifyAnalysisCompleted: async () => {} }))
-vi.mock('@/server/analysis/dependencies', () => ({ analyzeDependencies: async () => ({ inventory: {}, advisories: {}, sbom: {} }) }))
-vi.mock('@/server/analysis/hotspots', () => ({ analyzeHotspots: async () => [] }))
-vi.mock('@/server/analysis/ownership', () => ({ analyzeOwnership: async () => [] }))
-vi.mock('@/server/analysis/supply-chain', () => ({ dependencyAdvisoryFindings: () => [], scoreWithDependencyRisk: () => ({ overall: 80 }) }))
-vi.mock('@/server/analysis/policies', () => ({ POLICY_PACKS: [], applyPolicyPacks: () => [] }))
-vi.mock('@/server/services/policy', () => ({ getEffectiveProjectPolicySettings: async () => [] }))
-vi.mock('node:fs', () => ({ default: { rmSync: vi.fn() } }))
+
+vi.mock('@/lib/env', () => ({ env: { CRON_SECRET: 'cron-test' } }))
+vi.mock('@/lib/prisma', () => ({ prisma: { analysis: m.analysis } }))
+vi.mock('@/lib/rollbar', () => ({ reportError: vi.fn() }))
+vi.mock('@/server/services/analysis-runner', () => ({
+  classifyAnalysisError: (error: unknown) => ({
+    code: 'ANALYSIS_INTERNAL',
+    message: error instanceof Error ? error.message : 'unknown',
+  }),
+  pickNextQueuedAnalysis: m.pickNext,
+  processRepositoryAnalysis: m.process,
+}))
+vi.mock('@/server/services/scheduled-scans', () => ({
+  runDueScheduledScans: m.scheduled,
+}))
 
 import { GET } from './route'
 
-const scan = (id: string) => ({
-  id, branch: 'main', requestedCommitSha: null, pullRequestAnalysis: null,
-  project: { id: 'project', userId: 'user', workspaceId: null, githubAccountId: null, repoUrl: 'https://github.com/owner/repo', repoFullName: 'owner/repo' },
-})
-const request = () => new Request('https://arbor.example/api/worker/process', { headers: { Authorization: 'Bearer cron-test' } })
+const request = () =>
+  new Request('https://arbor.example/api/worker/process', {
+    headers: { Authorization: 'Bearer cron-test' },
+  })
 
-describe('bounded fallback analysis processing', () => {
+describe('GET /api/worker/process', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    m.analysis.findFirst.mockResolvedValue(null)
-    m.analysis.findUnique.mockResolvedValue(null)
-    m.analysis.updateMany.mockResolvedValue({ count: 1 })
-    m.system.findFirst.mockResolvedValue(null)
-    m.recover.mockResolvedValue(0)
-    m.enqueue.mockResolvedValue(0)
-    m.reconcile.mockResolvedValue(undefined)
-    m.processSystem.mockResolvedValue(undefined)
-    m.clone.mockResolvedValue({ sha: 'abc', gitChurn: {} })
-    m.run.mockReturnValue({ metrics: {}, scores: {}, findings: [], techStack: {}, structure: {}, importGraph: {}, designSystem: {} })
-    m.transaction.mockResolvedValue([])
+    m.analysis.updateMany.mockResolvedValue({ count: 0 })
+    m.pickNext.mockResolvedValue(null)
+    m.scheduled.mockResolvedValue({ queued: 0, skipped: 0 })
   })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
 
-  it('rejects unauthenticated calls before touching jobs or recovery', async () => {
+  it('rejects unauthenticated calls before touching jobs', async () => {
     const response = await GET(new Request('https://arbor.example/api/worker/process'))
+
     expect(response.status).toBe(401)
-    expect(m.recover).not.toHaveBeenCalled()
-    expect(m.analysis.findFirst).not.toHaveBeenCalled()
+    expect(m.analysis.updateMany).not.toHaveBeenCalled()
+    expect(m.pickNext).not.toHaveBeenCalled()
   })
 
-  it('recovers interrupted work and processes multiple small repository jobs per invocation', async () => {
-    m.analysis.findFirst.mockResolvedValueOnce(scan('a')).mockResolvedValueOnce(scan('b')).mockResolvedValueOnce(scan('c'))
-    m.analysis.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => scan(where.id))
+  it('returns idle when no queued analyses exist', async () => {
     const response = await GET(request())
+
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ status: 'processed', results: ['a', 'b', 'c'].map((id) => ({ kind: 'repository', status: 'completed', analysisId: id })) })
-    expect(m.recover).toHaveBeenCalledOnce()
-    expect(m.enqueue).toHaveBeenCalledOnce()
-    expect(m.reconcile).toHaveBeenCalledOnce()
-    expect(m.analysis.update).toHaveBeenCalledTimes(3)
-    expect(m.analysis.updateMany).toHaveBeenCalledWith({ where: { id: 'a', status: 'queued' }, data: { status: 'cloning', startedAt: expect.any(Date), errorMessage: null, completedAt: null } })
+    expect(await response.json()).toEqual({
+      status: 'idle',
+      results: [],
+      scheduled: { queued: 0, skipped: 0 },
+    })
+    expect(m.analysis.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          status: { in: ['cloning', 'analyzing'] },
+          startedAt: { lt: expect.any(Date) },
+        },
+        data: expect.objectContaining({ status: 'failed' }),
+      })
+    )
   })
 
   it('processes queued analyses up to the per-invocation job cap', async () => {
-    m.system.findFirst.mockResolvedValue({ id: 'system' })
-    m.analysis.findFirst.mockResolvedValue(scan('repo'))
-    m.analysis.findUnique.mockResolvedValue(scan('repo'))
+    m.pickNext.mockResolvedValue({ id: 'repo' })
+    m.process.mockResolvedValue({ status: 'completed', analysisId: 'repo', durationMs: 10 })
+
     const response = await GET(request())
     const body = await response.json()
-    // 12 result slots: system and repository work interleave one-for-one.
+
+    expect(body.status).toBe('processed')
     expect(body.results).toHaveLength(12)
-    expect(m.processSystem).toHaveBeenCalledTimes(6)
-    expect(m.run).toHaveBeenCalledTimes(6)
+    expect(m.process).toHaveBeenCalledTimes(12)
+  })
+
+  it('continues processing after a failed analysis and reports it', async () => {
+    m.pickNext
+      .mockResolvedValueOnce({ id: 'bad' })
+      .mockResolvedValueOnce({ id: 'good' })
+      .mockResolvedValueOnce(null)
+    m.process
+      .mockRejectedValueOnce(new Error('clone failed'))
+      .mockResolvedValueOnce({ status: 'completed', analysisId: 'good', durationMs: 10 })
+
+    const response = await GET(request())
+
+    expect((await response.json()).results).toEqual([
+      { status: 'failed', analysisId: 'bad' },
+      { status: 'completed', analysisId: 'good' },
+    ])
+  })
+
+  it('skips jobs claimed by another processor', async () => {
+    m.pickNext.mockResolvedValueOnce({ id: 'claimed' }).mockResolvedValueOnce(null)
+    m.process.mockResolvedValueOnce({ status: 'contended' })
+
+    const response = await GET(request())
+
+    expect(await response.json()).toEqual({
+      status: 'idle',
+      results: [],
+      scheduled: { queued: 0, skipped: 0 },
+    })
+  })
+
+  it('dispatches due scheduled scans and still processes the queue', async () => {
+    m.scheduled.mockResolvedValueOnce({ queued: 2, skipped: 1 })
+    m.pickNext.mockResolvedValueOnce({ id: 'scheduled-job' }).mockResolvedValueOnce(null)
+    m.process.mockResolvedValueOnce({ status: 'completed', analysisId: 'scheduled-job', durationMs: 10 })
+
+    const response = await GET(request())
+    const body = await response.json()
+
+    expect(m.scheduled).toHaveBeenCalledTimes(1)
+    expect(body.scheduled).toEqual({ queued: 2, skipped: 1 })
+    expect(body.results).toEqual([{ status: 'completed', analysisId: 'scheduled-job' }])
+  })
+
+  it('keeps processing the queue when schedule dispatch fails', async () => {
+    m.scheduled.mockRejectedValueOnce(new Error('db hiccup'))
+    m.pickNext.mockResolvedValueOnce({ id: 'good' }).mockResolvedValueOnce(null)
+    m.process.mockResolvedValueOnce({ status: 'completed', analysisId: 'good', durationMs: 10 })
+
+    const response = await GET(request())
+
+    expect(response.status).toBe(200)
+    expect((await response.json()).results).toEqual([{ status: 'completed', analysisId: 'good' }])
   })
 
   it('stops admitting new work near the execution deadline', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-09T12:00:00Z'))
-    m.system.findFirst.mockResolvedValue({ id: 'slow-system' })
-    m.processSystem.mockImplementation(async () => vi.setSystemTime(Date.now() + 190_000))
+    m.pickNext.mockResolvedValue({ id: 'slow' })
+    m.process.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 190_000)
+      return { status: 'completed', analysisId: 'slow', durationMs: 190_000 }
+    })
+
     const response = await GET(request())
+
     expect((await response.json()).results).toHaveLength(1)
-    expect(m.analysis.findFirst).not.toHaveBeenCalled()
-  })
-
-  it('does not process a repository job claimed by another processor', async () => {
-    m.analysis.findFirst.mockResolvedValueOnce(scan('claimed'))
-    m.analysis.findUnique.mockResolvedValue(scan('claimed'))
-    m.analysis.updateMany.mockResolvedValueOnce({ count: 0 })
-    const response = await GET(request())
-    expect((await response.json()).status).toBe('idle')
-    expect(m.clone).not.toHaveBeenCalled()
-  })
-
-  it('continues repository processing after a failed system scan', async () => {
-    m.system.findFirst.mockResolvedValueOnce({ id: 'bad-system' })
-    m.processSystem.mockRejectedValueOnce(new Error('system failed'))
-    m.analysis.findFirst.mockResolvedValueOnce(scan('good-repo'))
-    m.analysis.findUnique.mockResolvedValue(scan('good-repo'))
-    const response = await GET(request())
-    expect((await response.json()).results).toEqual([
-      { kind: 'system', status: 'failed', analysisId: 'bad-system' },
-      { kind: 'repository', status: 'completed', analysisId: 'good-repo' },
-    ])
-  })
-
-  it('processes queued work even when recovery, scheduling and reconciliation all fail', async () => {
-    m.recover.mockRejectedValueOnce(new Error('recovery unavailable'))
-    m.enqueue.mockRejectedValueOnce(new Error('scheduler unavailable'))
-    m.reconcile.mockRejectedValueOnce(new Error('queue unavailable'))
-    m.analysis.findFirst.mockResolvedValueOnce(scan('a'))
-    m.analysis.findUnique.mockResolvedValue(scan('a'))
-    const response = await GET(request())
-    expect(response.status).toBe(200)
-    expect((await response.json()).results).toEqual([
-      { kind: 'repository', status: 'completed', analysisId: 'a' },
-    ])
+    expect(m.pickNext).toHaveBeenCalledTimes(1)
   })
 })

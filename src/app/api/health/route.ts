@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getRedisClient } from '@/lib/redis'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,19 +28,6 @@ async function checkDatabase(): Promise<'ok' | 'error'> {
   }
 }
 
-async function checkRedis(): Promise<'ok' | 'error'> {
-  try {
-    const redis = getRedisClient()
-    if (redis.status === 'wait') {
-      await withTimeout(redis.connect(), PROBE_TIMEOUT_MS)
-    }
-    const pong = await withTimeout(redis.ping(), PROBE_TIMEOUT_MS)
-    return pong === 'PONG' ? 'ok' : 'error'
-  } catch {
-    return 'error'
-  }
-}
-
 export async function GET(req: NextRequest) {
   const probe = req.nextUrl.searchParams.get('probe')
   if (probe === 'liveness') {
@@ -59,17 +45,14 @@ export async function GET(req: NextRequest) {
     )
   }
 
-  const [database, redis] = await Promise.all([checkDatabase(), checkRedis()])
-  const healthy = database === 'ok' && redis === 'ok'
+  const database = await checkDatabase()
+  const healthy = database === 'ok'
 
   return NextResponse.json(
     {
       status: healthy ? 'ok' : 'degraded',
       service: 'arbor',
-      checks: {
-        database,
-        redis,
-      },
+      checks: { database },
       timestamp: new Date().toISOString(),
     },
     {

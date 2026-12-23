@@ -1,18 +1,19 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import ReactFlow, {
   Background,
   BackgroundVariant,
   Controls,
   Handle,
-  MiniMap,
+  MarkerType,
   Position,
   type Edge as FlowEdge,
   type Node as FlowNode,
   type NodeProps,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
+import { Disclosure } from '@/components/ui/section'
 import { layoutModules, NODE_WIDTH, type PositionedModule } from './auto-layout'
 import type { ModuleGraph } from './module-graph'
 
@@ -20,23 +21,23 @@ type Selection =
   | { kind: 'node'; moduleId: string }
   | { kind: 'edge'; source: string; target: string }
 
-function ModuleNode({ data, selected }: NodeProps<{ label: string; fileCount: number; lines: number }>) {
+const plural = (count: number, word: string) => `${count.toLocaleString('en-US')} ${word}${count === 1 ? '' : 's'}`
+
+const sizeText = (fileCount: number, lines: number) =>
+  lines > 0 ? `${plural(fileCount, 'file')}, ${plural(lines, 'line')}` : plural(fileCount, 'file')
+
+function ModuleNode({ data }: NodeProps<{ label: string; fileCount: number; lines: number; active: boolean }>) {
   return (
     <div
-      className={`rounded-lg border bg-card px-3 py-2 text-sm shadow-xs transition-colors cursor-pointer hover:border-foreground/50 ${
-        selected ? 'border-foreground ring-1 ring-foreground' : 'border-border'
+      className={`cursor-pointer rounded-md border bg-card px-3 py-2 text-sm transition-colors hover:border-foreground/60 ${
+        data.active ? 'border-primary ring-1 ring-primary' : 'border-border-strong'
       }`}
       style={{ width: NODE_WIDTH }}
     >
-      <Handle type="target" position={Position.Left} className="!bg-border" />
-      <div className="flex items-center justify-between gap-2 font-medium">
-        <span className="truncate">{data.label}</span>
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-          {data.fileCount}
-          {data.lines > 0 ? ` · ${data.lines.toLocaleString()} ln` : ''}
-        </span>
-      </div>
-      <Handle type="source" position={Position.Right} className="!bg-border" />
+      <Handle type="target" position={Position.Left} className="!border-0 !bg-transparent" />
+      <span className="block truncate font-medium">{data.label}</span>
+      <span className="block truncate text-xs text-muted-foreground">{sizeText(data.fileCount, data.lines)}</span>
+      <Handle type="source" position={Position.Right} className="!border-0 !bg-transparent" />
     </div>
   )
 }
@@ -45,6 +46,7 @@ const nodeTypes = { module: ModuleNode }
 
 export default function GraphCanvas({ graph }: { graph: ModuleGraph }) {
   const [selection, setSelection] = useState<Selection | null>(null)
+  const selectedModule = selection?.kind === 'node' ? selection.moduleId : null
 
   const { nodes, edges } = useMemo(() => {
     const positioned = layoutModules(graph.modules, graph.edges)
@@ -52,21 +54,21 @@ export default function GraphCanvas({ graph }: { graph: ModuleGraph }) {
       id: m.id,
       type: 'module',
       position: m.position,
-      data: { label: m.label, fileCount: m.fileCount, lines: m.lines },
+      data: { label: m.label, fileCount: m.fileCount, lines: m.lines, active: m.id === selectedModule },
     }))
-    const es: FlowEdge[] = graph.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      label: String(e.count),
-      style: { stroke: e.circular ? 'rgb(239 68 68)' : undefined },
-      labelStyle: { fill: e.circular ? 'rgb(239 68 68)' : undefined, fontSize: 11 },
-      labelBgStyle: { fill: 'hsl(var(--card))', fillOpacity: 0.9 },
-      labelBgPadding: [4, 2] as [number, number],
-      labelBgBorderRadius: 4,
-    }))
+    const es: FlowEdge[] = graph.edges.map((e) => {
+      const linked = selectedModule === e.source || selectedModule === e.target
+      const stroke = e.circular ? 'hsl(var(--amber-500))' : linked ? 'hsl(var(--primary))' : 'hsl(var(--border-strong))'
+      return {
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
+        style: { stroke, strokeWidth: linked || e.circular ? 2 : 1, opacity: selectedModule && !linked ? 0.35 : 1 },
+      }
+    })
     return { nodes: ns, edges: es }
-  }, [graph])
+  }, [graph, selectedModule])
 
   const hidden = selection?.kind === 'node' ? graph.modules.find((m) => m.id === selection.moduleId) : undefined
   const hiddenImports =
@@ -76,84 +78,108 @@ export default function GraphCanvas({ graph }: { graph: ModuleGraph }) {
 
   if (graph.edges.length === 0 || graph.modules.length < 2) {
     return (
-      <div className="grid gap-3 text-sm">
-        {graph.modules.map((m) => (
-          <div key={m.id} className="flex justify-between rounded-lg border border-border px-3 py-2">
-            <span className="font-medium">{m.label}</span>
-            <span className="font-mono text-xs text-muted-foreground">
-              {m.fileCount} {m.fileCount === 1 ? 'file' : 'files'}
-              {m.lines > 0 ? ` · ${m.lines.toLocaleString()} lines` : ''}
-            </span>
-          </div>
-        ))}
-        <p className="text-xs text-muted-foreground">
-          No cross-module imports to visualize.
-        </p>
+      <div className="space-y-3 text-sm">
+        <ModuleList modules={graph.modules} />
+        <p className="text-muted-foreground">There are no cross-module imports to draw.</p>
       </div>
     )
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       <div className="h-[480px] rounded-lg border border-border">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
           fitView
-          fitViewOptions={{ padding: 0.15 }}
+          // Never shrinks labels below a readable size: a wide map opens cropped and pans instead.
+          fitViewOptions={{ padding: 0.1, minZoom: 0.75, maxZoom: 1 }}
+          minZoom={0.25}
           nodesConnectable={false}
           nodesDraggable={false}
-          elementsSelectable={true}
+          zoomOnScroll={false}
+          preventScrolling={false}
           onlyRenderVisibleElements
           proOptions={{ hideAttribution: true }}
           onNodeClick={(_, n) => setSelection({ kind: 'node', moduleId: n.id })}
+          // Enter or Space on a focused module reaches us only as a selection change.
+          onNodesChange={(changes) => {
+            for (const change of changes) {
+              if (change.type === 'select' && change.selected) setSelection({ kind: 'node', moduleId: change.id })
+            }
+          }}
           onEdgeClick={(_, e) => setSelection({ kind: 'edge', source: e.source, target: e.target })}
           onPaneClick={() => setSelection(null)}
         >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
-          <Controls />
-          <MiniMap pannable zoomable className="!bg-background" nodeColor="#4b5563" />
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="hsl(var(--border))" />
+          <Controls
+            showInteractive={false}
+            className="overflow-hidden rounded-md border border-border !shadow-none [&>button]:!border-border [&>button]:!bg-card [&>button]:!fill-foreground"
+          />
         </ReactFlow>
       </div>
 
-      {hidden && (
-        <div className="rounded-lg border border-border px-3 py-2 text-xs">
-          <p className="mb-1 font-medium">
-            {hidden.label}
-            <span className="ml-2 font-mono text-muted-foreground">
-              {hidden.fileCount} {hidden.fileCount === 1 ? 'file' : 'files'}
-              {hidden.lines > 0 ? ` · ${hidden.lines.toLocaleString()} lines` : ''}
-            </span>
+      <div aria-live="polite" className="text-sm">
+        {!hidden && !hiddenImports && (
+          <p className="text-muted-foreground">
+            Drag to move around. Select a box or a line for the files behind it.
           </p>
-          <ul className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-muted-foreground">
+        )}
+        {hidden && (
+          <Detail title={hidden.label} summary={sizeText(hidden.fileCount, hidden.lines)} more={hidden.files.length - 20}>
             {hidden.files.slice(0, 20).map((f) => (
-              <li key={f} className="truncate">
-                {f}
-                {hidden.fileLines[f] != null ? <span className="text-muted-foreground/70"> — {hidden.fileLines[f].toLocaleString()} ln</span> : null}
+              <li key={f} className="flex justify-between gap-3">
+                <span className="truncate" title={f}>{f}</span>
+                {hidden.fileLines[f] != null && <span className="shrink-0 tabular-nums">{hidden.fileLines[f].toLocaleString('en-US')}</span>}
               </li>
             ))}
-            {hidden.files.length > 20 && <li>… +{hidden.files.length - 20} more</li>}
-          </ul>
-        </div>
-      )}
-
-      {hiddenImports && (
-        <div className="rounded-lg border border-border px-3 py-2 text-xs">
-          <p className="mb-1 font-medium">
-            {hiddenImports.source} → {hiddenImports.target}
-            <span className="ml-2 font-mono text-muted-foreground">{hiddenImports.count} imports</span>
-          </p>
-          <ul className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-muted-foreground">
+          </Detail>
+        )}
+        {hiddenImports && (
+          <Detail
+            title={`${hiddenImports.source} imports ${hiddenImports.target}`}
+            summary={`${plural(hiddenImports.count, 'import')}${hiddenImports.circular ? ', part of a cycle' : ''}`}
+            more={hiddenImports.imports.length - 15}
+          >
             {hiddenImports.imports.slice(0, 15).map(([from, to]) => (
-              <li key={`${from}-${to}`} className="truncate">
-                {from} → {to}
+              <li key={`${from}-${to}`} className="truncate" title={`${from} imports ${to}`}>
+                {from} imports {to}
               </li>
             ))}
-            {hiddenImports.imports.length > 15 && <li>… +{hiddenImports.imports.length - 15} more</li>}
-          </ul>
-        </div>
-      )}
+          </Detail>
+        )}
+      </div>
+      <Disclosure title="Modules as a list" summary={String(graph.modules.length)}>
+        <ModuleList modules={[...graph.modules].sort((a, b) => b.lines - a.lines)} />
+      </Disclosure>
     </div>
+  )
+}
+
+function ModuleList({ modules }: { modules: ModuleGraph['modules'] }) {
+  return (
+    <ul className="divide-y divide-border/70 text-sm">
+      {modules.map((m) => (
+        <li key={m.id} className="flex justify-between gap-4 py-2">
+          <span className="font-medium">{m.label}</span>
+          <span className="text-right text-muted-foreground">{sizeText(m.fileCount, m.lines)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function Detail({ title, summary, more, children }: { title: string; summary: string; more: number; children: ReactNode }) {
+  return (
+    <>
+      <p>
+        <span className="font-medium">{title}</span> <span className="text-muted-foreground">{summary}</span>
+      </p>
+      <ul className="mt-2 grid gap-x-8 gap-y-1 font-mono text-xs text-muted-foreground md:grid-cols-2">
+        {children}
+        {more > 0 && <li>and {more} more</li>}
+      </ul>
+    </>
   )
 }

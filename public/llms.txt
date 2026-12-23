@@ -1,57 +1,58 @@
-# Arbor — Codebase Intelligence & Developer Workbench
+# Arbor - Codebase Architecture & Health Reports
 
-> Turn a GitHub repository into an inspectable architecture map, dependency graph, and saved health report. Audits run asynchronously via a background worker or a scheduled daily 03:00 UTC serverless fallback.
+> Turn a GitHub repository into an inspectable architecture map, dependency graph, and saved health report.
 
-Last updated: 2026-11-25
+Last updated: 2026-12-23
 
 ## Key Facts
-- Arbor is a developer workbench that produces saved, inspectable architecture and health reports for GitHub repositories.
-- The core audit uses Babel AST parsing and explicit static checks. It does not use a generative AI model, so the same input and rules produce the same result.
-- Full source analysis supports JavaScript and TypeScript. Stack detection also recognizes Python and Go; Python requirements files are read for dependency data.
+- Arbor analyzes GitHub repositories with Babel AST parsing and explicit static checks. The analysis engine is deterministic and never calls an AI model, so the same source and rules produce the same scores and findings.
+- During hosted analysis, Arbor checks installed npm package versions from `package-lock.json` / `npm-shrinkwrap.json` against OSV.dev advisories. Only package names and versions are sent to OSV.dev; dependency findings reflect the OSV.dev database at scan time and lower the security score, and any open critical finding caps the grade at C.
+- Hosted analysis also reads up to 100 recent commits from the temporary clone locally to compute git churn × AST cyclomatic complexity hotspots (`hotspot-churn-complexity` finding and report metrics). No git history leaves the worker.
+- AI is an optional, user-triggered "bring your own key" advisor for OpenAI or Anthropic. When enabled by the user, it sends only finding metadata or report summaries (never source code or secret values) and its output never changes scores, findings, or exports.
+- Full Babel AST analysis covers JavaScript and TypeScript. Dependency-free structural analysis covers Python and Go (imports, functions, cyclomatic complexity, environment variables, and log calls); other languages are counted as not analyzed rather than silently skipped. Stack detection recognizes JS/TS, Python, Go, Rust, Java, Ruby, PHP, C/C++, C#, Swift, and Kotlin.
 - Reports contain derived results (scores, module relationships, findings with file paths and line numbers), not complete source files. Temporary working copies are deleted after processing.
-- GitHub OAuth requests `read:user`, `user:email`, and `repo`. Public repositories can be analyzed without granting private-repository access.
+- Arbor connects as a GitHub App: users choose which repositories it can reach, tokens expire after 8 hours, and it can never do more than the user's own GitHub account can.
+- Projects and reports are private to the GitHub account that connected them by default. The owner can create an opt-in, revocable public share link (`/share/<token>`) for a completed report snapshot; the random token is stored only as a SHA-256 hash, the page is `noindex`, invalid/revoked links return 404, and the owner's account details and source files are never included. An optional public SVG score badge at `GET /api/badge/<projectId>` exposes only the latest completed overall score (or `n/a`); anyone with the project ID can read that score.
 
-## Overview
-Arbor helps developers inspect software structure and repository health. Its audits use Babel AST parsing and explicit static checks rather than generative AI. The same source and rule set produce repeatable structural checks; results cover the checks Arbor implements and do not replace code review.
-
-## Key Capabilities
-- **Architecture, hotspot, ownership, scan-diff, and health audits**: Summarizes repository structure, dependencies, `git log` churn × per-file AST cyclomatic complexity hotspots, top-level directory bus factors with suggested `.github/CODEOWNERS`, scan-over-scan finding & score diffs from comparable trend snapshots, technical debt, performance, security, documentation, and design-system signals, with schema-validated OASIS SARIF 2.1.0 export for GitHub Code Scanning.
-- **Self-hosted or cloud deployment**: Ships a single root `Dockerfile` + `docker-compose.yml` with `postgres` and `redis` Compose profiles, automatic Prisma schema sync, and `/api/health` probes (`cp .env.example .env && docker compose up -d --build`).
-- **Dependency maps**: Visualizes import relationships between analyzed TypeScript and JavaScript modules and surfaces detected circular dependencies.
-- **Language coverage**: Import-graph analysis covers TypeScript and JavaScript. Stack detection also recognizes Python and Go, and Python requirements files are read for dependency data.
-- **Evidence-backed findings**: Shows relevant file paths and line locations for supported checks.
-- **Secret and environment checks**: Flags patterns that may indicate committed credentials and identifies environment variables not documented in an example file.
-- **Interactive API explorer and documentation**: Includes an OpenAPI runner and versioned Markdown documentation hub.
-- **README badges**: Generates SVG repository-score badges for public repositories at `/api/badge/{project-id}`. Copy the badge Markdown from the project report.
-
-## Security & Privacy
-- **Temporary working copy**: Arbor uses a shallow repository copy during analysis and removes it when processing finishes. Stored reports contain derived results such as scores, structure, dependency relationships, and findings, not complete source files.
-- **Core audit does not use AI**: The repository audit uses AST and rule-based checks. Source files are not sent to a generative AI service as part of that audit.
-- **Optional AI features**: Off unless a user adds their own OpenAI or Anthropic API key. Finding explanations send finding details to the chosen provider. Patch suggestions send the contents of one selected source file, up to 64 KB, to that provider.
-- **GitHub permissions**: GitHub OAuth requests the `read:user`, `user:email`, and `repo` scopes. Review the permissions on GitHub's authorization screen before connecting. You can also analyze public repositories without granting private-repository access.
-- **Token security**: Stored OAuth tokens, personal access tokens, and provider keys are encrypted at rest with AES-256-GCM.
-- **Policies**: Privacy Policy at https://arborgit.vercel.app/privacy and Terms of Service at https://arborgit.vercel.app/terms.
-
-## Pricing & Tiers
-- **Free ($0 / forever)**: Up to 10 audits per hour, up to 5 members per workspace, up to 3 active scheduled scans, dependency maps, A4 PDF audit reports, and README badges for public repositories.
-- **Teams ($15 / month per workspace, not per seat)**: Up to 60 audits per hour per workspace, up to 50 workspace members with RBAC, up to 50 active scheduled repository scans, and merchant-of-record billing & customer portal via Lemon Squeezy.
+## Capabilities
+- **Architecture map**: import graph of analyzed modules with circular dependency detection and module detail.
+- **Health scores**: Architecture, Tech Debt, Performance, Documentation, Security, and Design System, each 0-100 with an overall score.
+- **Findings**: deterministic static checks with rule IDs, detection method labels, file/line evidence, and confidence labels. Checks include committed-secret patterns, unsafe calls in JavaScript/TypeScript (`eval` with runtime values, shell commands and SQL built from variables, disabled TLS verification), undocumented environment variables, unused dependencies, dead exports, explicit `any` usage, console logs, accessibility, and hardcoded design colors. Hosted scans also report known-vulnerable locked npm packages from OSV.dev (rule `dependency-advisory`; an unreachable OSV.dev produces an analysis warning instead of failing the scan) and churn × complexity hotspots from recent git history (rule `hotspot-churn-complexity`).
+- **Trust controls**: glob-aware `.gitignore` matching, per-repo `.arbor.json` (ignore paths and disable rules), finding suppression with restore, and "changes since previous scan" reports.
+- **Optional AI advisor (BYOK)**: with an encrypted OpenAI or Anthropic API key saved in Settings, users can request advisory fix suggestions for a finding or a report action plan. Keys are write-only in the UI; requests are cached per report and rate-limited.
+- **Exports**: Markdown, JSON, and SARIF 2.1.0 report downloads (owner only; SARIF references findings by rule ID/level/location/fingerprint for code-scanning tools), plus a copyable Markdown snippet for the public SVG score badge (`/api/badge/<projectId>`).
+- **Public share links**: from a completed report, the owner can create a read-only capability URL (`/share/<token>`) showing project name, repository, scores, key metrics, detected stack, and findings (with suppressed findings omitted). Repeating Share rotates the link; Revoke disables it immediately.
+- **Multi-language coverage**: JavaScript/TypeScript use Babel AST analysis; Python and Go use built-in structural analysis (imports, functions, cyclomatic complexity, environment variables, log calls) with no native tree-sitter dependencies; unsupported languages are reported in scan coverage.
+- **Pull request checks**: when turned on in the project Settings tab (signature-verified `POST /api/github/webhook`), Arbor analyzes opened/updated/reopened PR head commits and posts an `arbor/code-health` commit status that fails when the pull request adds critical findings that the latest default-branch report does not have (or on any critical finding when no such report exists).
+- **Scheduled re-scans**: each project can enable daily or weekly re-scans; the cron worker enqueues due projects and skips ones that already have a queued or running analysis.
+- **Local CLI and GitHub Action**: `npm run arbor -- [path]` runs the pure engine locally (`--format pretty|json|sarif|markdown`, `--out <file>`, `--fail-on none|warning|critical`) with no database, network, OSV.dev, or AI calls. The composite `action.yml` runs it in CI, uploads SARIF to GitHub code scanning, and can fail the check at a severity threshold.
+- **Security roll-up**: the dashboard counts open security findings across all projects and lists the most severe with file and line; each report starts with the same summary.
+- **Copyable AI prompts**: every finding, filtered list, and blocked pull request has a prompt to paste into any AI coding tool. Prompts are copied to the clipboard and sent nowhere.
+- **Pull requests tab**: shows what blocks each open pull request and how to clear it, plus recent GitHub Actions runs. People with write access can merge, update a branch, and re-run failed jobs; GitHub branch rules still apply. Findings can be filed as GitHub issues; security findings are refused on public repositories to avoid disclosure.
+- **Async processing**: scans normally start within seconds and report the step they are on. Queues are stored in PostgreSQL and also processed on a schedule by `GET /api/worker/process` with a `CRON_SECRET` bearer token.
 
 ## How It Works
-1. Connect a GitHub repository and review the requested permissions.
-2. Queue an asynchronous audit; Arbor clones the repository, parses source structure and imports, and saves an inspectable report. Worker-backed deployments drain the queue continuously; serverless-only deployments use a scheduled daily 03:00 UTC batch.
-3. Open the saved report to inspect health dimensions and findings with the file paths and checks behind each result.
+1. Sign in with GitHub and connect a repository.
+2. Arbor queues an analysis and usually starts it within seconds; the worker clones the repository into a temporary directory, runs the static analysis, checks npm lockfile packages against OSV.dev, computes churn × complexity hotspots from recent local git history, stores the report, and deletes the working copy.
+3. Open the report to review Overview, Findings, Architecture, History, Pull requests, and Settings tabs, download Markdown/JSON/SARIF, copy a score badge snippet, or create a revocable read-only share link.
 
-## Frequently Asked Questions
-- Does Arbor store or train on private repository code? Temporary working copies are removed after processing; saved reports contain derived results. The core audit does not send source code to an AI model. Optional AI features stay off unless you add your own provider key.
-- How are scores calculated? Scores (0–100) cover Architecture, Tech Debt, Performance, Documentation, Security, and Design System. Design-system weighting is omitted for projects without UI components.
-- What permissions does Arbor request? `read:user`, `user:email`, and `repo`; the `repo` scope is used to read repository contents and, when enabled, to write pull-request Check Runs.
-- Are results guaranteed? No. Reports cover the checks Arbor implements and do not replace code review.
-- Human-readable FAQ on the site: https://arborgit.vercel.app/#faq
-- Step-by-step overview on the site: https://arborgit.vercel.app/#how-it-works
+## FAQ
+- **Does Arbor store or train on my repository code?** No. Temporary clones are deleted after each run, and saved reports contain derived results rather than complete source files. AI suggestions are optional and send only finding metadata or report summaries to the provider you configure.
+- **How are scores calculated?** Deterministic heuristics over parsed structure, dependencies, documentation, security patterns, and design-system usage. Design-system weight is omitted for projects without UI components.
+- **Is there a public score badge?** Yes, optionally: `GET /api/badge/<projectId>` returns a small SVG showing the latest completed overall score (green 80+, amber 60+, red below 60, or `n/a` for private repositories and when no completed analysis exists). It does not require sign-in and exposes no report contents, but anyone with the project ID can read the score of a public repository.
+- **Can I share a full report publicly?** Only by explicit opt-in. Use Share on a completed report to create a read-only `/share/<token>` link containing the snapshot's scores, metrics, stack, and findings (suppressed findings omitted, no owner details or source files). The token is stored hashed, the page is `noindex`, creating a new link replaces the previous one, and Revoke disables the link immediately.
+- **Where do dependency vulnerability findings come from?** During hosted analysis Arbor sends only locked npm package names and versions to OSV.dev and groups matching advisories per package. Advisory data can change over time, so rerun the scan after updating dependencies. The local CLI engine does not perform this lookup.
+- **How do I get findings into GitHub code scanning?** Download the SARIF report from a completed analysis (Export Report -> SARIF Report) or run the local CLI with `--format sarif --out <file>`, and upload it with `github/codeql-action/upload-sarif`. The included composite GitHub Action does this automatically and can fail the workflow on critical or warning findings. Results carry rule IDs, severity levels, file/line locations, and stable finding fingerprints.
+- **Can I run Arbor locally without an account?** Yes. `npm run arbor -- <path>` runs the offline deterministic engine on a local directory and supports pretty, JSON, SARIF, and Markdown output plus `--fail-on` thresholds. No data leaves your machine.
+- **Do you run checks on pull requests?** Yes, when the server has `GITHUB_WEBHOOK_SECRET` configured and pull request checks are turned on in the project Settings tab. Arbor receives `pull_request` webhook events (signature-verified), queues an analysis of the PR head commit, and posts an `arbor/code-health` commit status: failure if the pull request adds a critical finding compared with the latest default-branch report, otherwise success. Only PR metadata and repository contents already covered by analysis are processed.
+- **Can scans run on a schedule?** Yes. Enable daily or weekly re-scans in the project Settings tab; the existing cron worker dispatches due scans, advancing each project's next scan time before queueing so overlapping workers do not double-queue.
+- **Are results guaranteed?** No. Reports cover only the checks Arbor implements and are a starting point for review, not proof of absence or presence of defects.
+- **What are the usage limits?** 10 analyses per hour per account.
 
 ## Canonical URLs
 - Website: https://arborgit.vercel.app
+- All checks and how to fix them: https://arborgit.vercel.app/checks
+- Source code: https://github.com/mdadeel/Arbor
 - Sign In: https://arborgit.vercel.app/login
 - Privacy Policy: https://arborgit.vercel.app/privacy
 - Terms of Service: https://arborgit.vercel.app/terms
-- README Badges: https://arborgit.vercel.app/api/badge/{project-id}

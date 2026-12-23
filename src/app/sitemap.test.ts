@@ -2,10 +2,11 @@ import { describe, it, expect } from 'vitest'
 import sitemap from './sitemap'
 
 describe('sitemap.ts', () => {
-  it('lists the homepage and legal pages, and excludes the sign-in page', () => {
+  it('lists the homepage, checks and legal pages, and excludes the sign-in page', () => {
     const urls = sitemap().map((entry) => entry.url)
 
     expect(urls.some((url) => url.endsWith('/login'))).toBe(false)
+    expect(urls.some((url) => url.endsWith('/checks'))).toBe(true)
     expect(urls.some((url) => url.endsWith('/privacy'))).toBe(true)
     expect(urls.some((url) => url.endsWith('/terms'))).toBe(true)
   })
@@ -23,7 +24,7 @@ describe('sitemap.ts', () => {
 
     expect(legal).toHaveLength(2)
     for (const entry of legal) {
-      expect(entry.lastModified).toEqual(new Date('2026-10-26T00:00:00Z'))
+      expect(entry.lastModified).toEqual(new Date('2026-12-23T00:00:00Z'))
     }
   })
 })

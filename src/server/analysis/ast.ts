@@ -1,7 +1,8 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { parse, type ParserPlugin } from '@babel/parser'
-import traverse, { type NodePath } from '@babel/traverse'
+import traverse from '@babel/traverse'
+import type { UnsafeCall } from './types'
 import { readText } from './walk'
 
 export interface FileAnalysis {
@@ -18,8 +19,11 @@ export interface FileAnalysis {
   isReactFile: boolean
   localTargets: string[]
   importedSymbols: string[]
+  /** Resolved local target file -> imported export names (`*` for namespace imports). */
+  importedNamesByTarget: Record<string, string[]>
   cyclomaticComplexity: number
   functionCount: number
+  unsafeCalls: UnsafeCall[]
   parseFailed: boolean
 }
 
@@ -57,32 +61,41 @@ function guessRepoDir(file: string): string {
   return path.dirname(file)
 }
 
-function countOccurrences(text: string, re: RegExp): number {
-  let n = 0
-  for (const _ of text.matchAll(new RegExp(re.source, re.flags))) n++
-  return n
+const REQUEST_INPUT_RE = /\b(?:req|request|ctx)\.(?:body|query|params|headers|cookies)\b/
+const SQL_RE = /\b(?:select\s[\s\S]*\sfrom|insert\s+into|update\s[\s\S]*\sset|delete\s+from)\b/i
+const SQL_METHODS = new Set(['query', 'execute', 'raw', '$queryRawUnsafe', '$executeRawUnsafe'])
+
+/** Text assembled at runtime: a template with expressions, or `+` with a non-literal side. */
+function isBuiltString(node: any): boolean {
+  if (node?.type === 'TemplateLiteral') return node.expressions.length > 0
+  if (node?.type !== 'BinaryExpression' || node.operator !== '+') return false
+  const isLiteral = (side: any): boolean =>
+    side.type === 'StringLiteral' ||
+    (side.type === 'TemplateLiteral' && side.expressions.length === 0) ||
+    (side.type === 'BinaryExpression' && side.operator === '+' && isLiteral(side.left) && isLiteral(side.right))
+  return !isLiteral(node)
 }
 
-function isComponentDefinition(p: NodePath): boolean {
-  let name: string | null = null
-  let body: NodePath | null = null
-
-  if (p.isFunctionDeclaration()) {
-    name = p.node.id?.name ?? null
-    body = p.get('body')
-  } else if (p.isVariableDeclarator() && Array.isArray(p.node.id)) {
-     return false
-  } else if (p.isVariableDeclarator() && p.node.id.type === 'Identifier') {
-    const init = p.get('init')
-    if (Array.isArray(init) || !init || (!init.isArrowFunctionExpression() && !init.isFunctionExpression())) return false
-    name = p.node.id.name
-    body = init.get('body') as NodePath
+/** Calls that run text as code, a shell command, or SQL. Only non-constant text is reported. */
+function unsafeCallRule(node: any, usesChildProcess: boolean): { rule: UnsafeCall['rule']; arg: any } | null {
+  const callee = node.callee
+  const args = node.arguments
+  const isLiteral = (arg: any) => arg?.type === 'StringLiteral' || (arg?.type === 'TemplateLiteral' && !arg.expressions.length)
+  if (callee.type === 'Identifier') {
+    const code = callee.name === 'eval' ? args[0] : callee.name === 'Function' ? args.at(-1) : null
+    if (code && !isLiteral(code)) return { rule: 'unsafe-eval', arg: code }
+    if (usesChildProcess && /^exec(?:Sync)?$/.test(callee.name) && isBuiltString(args[0])) {
+      return { rule: 'unsafe-shell', arg: args[0] }
+    }
   }
-  if (!name || !/^[A-Z]/.test(name) || !body) return false
-
-  let hasJsx = false
-  body.traverse({ JSXElement() { hasJsx = true } })
-  return hasJsx
+  if (callee.type === 'MemberExpression' && callee.property.type === 'Identifier') {
+    const object = callee.object.type === 'Identifier' ? callee.object.name : ''
+    if (usesChildProcess && /^(?:cp|child_?process)$/i.test(object) && /^exec(?:Sync)?$/.test(callee.property.name) && isBuiltString(args[0])) {
+      return { rule: 'unsafe-shell', arg: args[0] }
+    }
+    if (SQL_METHODS.has(callee.property.name) && isBuiltString(args[0])) return { rule: 'unsafe-sql', arg: args[0] }
+  }
+  return null
 }
 
 export function parseFile(file: string, suppliedText?: string | null, repoRoot?: string): FileAnalysis {
@@ -101,8 +114,10 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
     isReactFile: false,
     localTargets: [],
     importedSymbols: [],
+    importedNamesByTarget: {},
     cyclomaticComplexity: 0,
     functionCount: 0,
+    unsafeCalls: [],
     parseFailed: false,
   }
   if (text == null) return result
@@ -132,11 +147,37 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
   const repoDir = repoRoot ?? guessRepoDir(file)
   let reactImport = false
   let jsxElements = 0
+  // Track which functions contain JSX in a single pass instead of re-traversing
+  // each candidate function body (quadratic on large component files).
+  const functionsWithJsx = new WeakSet<object>()
+  const componentCandidates: Array<{ name: string | null; node: object }> = []
+
+  const recordImportedName = (target: string | null, name: string) => {
+    if (!target) return
+    const list = (result.importedNamesByTarget[target] ??= [])
+    if (!list.includes(name)) list.push(name)
+  }
+
+  const usesChildProcess = /['"](?:node:)?child_process['"]/.test(text)
+  const recordUnsafeCall = (node: any) => {
+    const match = unsafeCallRule(node, usesChildProcess)
+    if (!match) return
+    const source = text.slice(match.arg.start, match.arg.end)
+    if (match.rule === 'unsafe-sql' && !SQL_RE.test(source)) return
+    result.unsafeCalls.push({
+      rule: match.rule,
+      line: node.loc?.start.line ?? 1,
+      fromRequest: REQUEST_INPUT_RE.test(source),
+    })
+  }
 
   traverse(ast, {
     ImportDeclaration(p) {
       const spec = p.node.source.value
-      result.imports.push(spec)
+      const typeOnly = p.node.importKind === 'type'
+      // Type-only imports are erased at runtime and are not evidence that a
+      // dependency is needed at runtime.
+      if (!typeOnly) result.imports.push(spec)
       if (spec === 'react' || spec === 'react/jsx-runtime') reactImport = true
       if (spec === 'next/image') result.nextImageImports = true
       const resolved = resolveLocalTarget(repoDir, file, spec)
@@ -147,12 +188,20 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
             specifier.imported.type === 'Identifier'
               ? specifier.imported.name
               : (specifier.imported as any).value
-          if (name) result.importedSymbols.push(name)
-        } else if (
-          specifier.type === 'ImportDefaultSpecifier' ||
-          specifier.type === 'ImportNamespaceSpecifier'
-        ) {
-          if (specifier.local?.name) result.importedSymbols.push(specifier.local.name)
+          if (name) {
+            if (!typeOnly && specifier.importKind !== 'type') result.importedSymbols.push(name)
+            recordImportedName(resolved, name)
+          }
+        } else if (specifier.type === 'ImportDefaultSpecifier') {
+          if (specifier.local?.name) {
+            if (!typeOnly) result.importedSymbols.push(specifier.local.name)
+            recordImportedName(resolved, 'default')
+          }
+        } else if (specifier.type === 'ImportNamespaceSpecifier') {
+          if (specifier.local?.name) {
+            if (!typeOnly) result.importedSymbols.push(specifier.local.name)
+            recordImportedName(resolved, '*')
+          }
         }
       }
     },
@@ -184,7 +233,18 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
     ExportDefaultDeclaration() {
       result.hasDefaultExport = true
     },
+    NewExpression(p) {
+      recordUnsafeCall(p.node)
+    },
+    ObjectProperty(p) {
+      const { key, value } = p.node
+      const name = key.type === 'Identifier' ? key.name : key.type === 'StringLiteral' ? key.value : ''
+      if (name === 'rejectUnauthorized' && value.type === 'BooleanLiteral' && !value.value) {
+        result.unsafeCalls.push({ rule: 'tls-unverified', line: p.node.loc?.start.line ?? 1, fromRequest: false })
+      }
+    },
     CallExpression(p) {
+      recordUnsafeCall(p.node)
       const callee = p.node.callee
       if (
         callee.type === 'Identifier' &&
@@ -218,8 +278,13 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
     TSAnyKeyword() {
       result.anyTypes++
     },
-    JSXElement() {
+    JSXElement(p) {
       jsxElements++
+      let cur = p.parentPath as any
+      while (cur) {
+        if (cur.isFunction()) functionsWithJsx.add(cur.node)
+        cur = cur.parentPath
+      }
     },
     IfStatement() {
       result.cyclomaticComplexity++
@@ -253,7 +318,7 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
     },
     FunctionDeclaration(p) {
       result.functionCount++
-      if (isComponentDefinition(p)) result.components++
+      componentCandidates.push({ name: p.node.id?.name ?? null, node: p.node })
     },
     FunctionExpression() {
       result.functionCount++
@@ -268,9 +333,22 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
       result.functionCount++
     },
     VariableDeclarator(p) {
-      if (isComponentDefinition(p)) result.components++
+      const init = p.node.init
+      if (
+        init &&
+        p.node.id.type === 'Identifier' &&
+        (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression')
+      ) {
+        componentCandidates.push({ name: p.node.id.name, node: init })
+      }
     },
   })
+
+  for (const candidate of componentCandidates) {
+    if (candidate.name && /^[A-Z]/.test(candidate.name) && functionsWithJsx.has(candidate.node)) {
+      result.components++
+    }
+  }
 
   // Base path through a parsed module contributes 1 to cyclomatic complexity.
   result.cyclomaticComplexity += 1

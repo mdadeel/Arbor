@@ -4,18 +4,24 @@ import {
   AnalysisLimitError,
   collectFiles,
   isAstSourceFile,
+  isForeignSourceFile,
   isSourceFile,
   readText,
 } from './walk'
 import { parseFile } from './ast'
+import { isStructuredLanguageFile, parseStructuredLanguageFile } from './languages'
 import { analyzeStructure } from './structure'
 import { detectTechStack } from './stack'
 import { auditDesignSystem, designSystemFindings } from './designSystem'
 import type { ComponentAuditSummary } from './designSystem'
 import { computeScores } from './score'
 import { enrichFinding } from './finding-guidance'
+import { disabledRuleIds, loadArborConfig } from './config'
 import {
+  ENV_EXAMPLE_FILES,
   scanSecrets,
+  unsafeCallFindings,
+  isSecretScannableFile,
   accessibilityFindings,
   envCheck,
   findCircularDeps,
@@ -29,7 +35,7 @@ import type { AnalysisReport, FileComplexityEntry, Finding, ImportGraph } from '
 
 export { AnalysisLimitError } from './walk'
 
-export const ANALYSIS_VERSION = 1
+export const ANALYSIS_VERSION = 3
 
 export interface AnalysisOptions {
   maxFiles: number
@@ -84,9 +90,11 @@ function dependencyFindings(metrics: {
   consoleLogs: number
 }): Finding[] {
   const findings: Finding[] = []
-  for (const cycle of metrics.circularDeps.slice(0, 5)) {
+  for (const [cycleIndex, cycle] of metrics.circularDeps.slice(0, 5).entries()) {
     findings.push({
-      id: 'circular-dep',
+      // Indexed: five cycles previously shared one id and collided as React keys.
+      id: `circular-dep-${cycleIndex}`,
+      ruleId: 'circular-dep',
       category: 'techDebt',
       severity: 'warning',
       title: 'Circular dependency',
@@ -144,6 +152,51 @@ function countTextMatches(text: string, expression: RegExp): number {
   return (text.match(expression) ?? []).length
 }
 
+const SEVERITY_RANK: Record<Finding['severity'], number> = {
+  critical: 0,
+  warning: 1,
+  info: 2,
+}
+
+const MAX_FINDINGS = 50
+
+/**
+ * Per-category ceilings. Without these a single prolific rule (a11y image alt text
+ * is the usual offender) consumes every warning slot and hides structural,
+ * environment and dependency findings entirely.
+ */
+const CATEGORY_BUDGET: Partial<Record<Finding['category'], number>> = {
+  accessibility: 10,
+  security: 25,
+  techDebt: 15,
+}
+
+/**
+ * Order by severity, then fill the report honoring per-category budgets, so critical
+ * signals are never dropped and no single rule can crowd out the rest.
+ */
+function finalizeFindings(findings: Finding[]): Finding[] {
+  const ordered = findings
+    .map((finding, index) => ({ finding, index }))
+    .sort(
+      (a, b) =>
+        (SEVERITY_RANK[a.finding.severity] ?? 3) - (SEVERITY_RANK[b.finding.severity] ?? 3) ||
+        a.index - b.index
+    )
+    .map(({ finding }) => finding)
+
+  const usedByCategory = new Map<string, number>()
+  const kept: Finding[] = []
+  for (const finding of ordered) {
+    if (kept.length >= MAX_FINDINGS) break
+    const used = usedByCategory.get(finding.category) ?? 0
+    if (used >= (CATEGORY_BUDGET[finding.category] ?? MAX_FINDINGS)) continue
+    usedByCategory.set(finding.category, used + 1)
+    kept.push(finding)
+  }
+  return kept.map((finding) => enrichFinding(finding))
+}
+
 export function runAnalysis(
   repoDir: string,
   overrides: Partial<AnalysisOptions> = {}
@@ -159,17 +212,23 @@ export function runAnalysis(
     }
   }
 
+  // Per-repo config never fails the scan: an invalid file is ignored and
+  // surfaced as a warning finding below.
+  const { config, error: configError } = loadArborConfig(repoDir)
   const inventory = collectFiles(repoDir, {
     maxFiles: options.maxFiles,
     maxRepoBytes: options.maxRepoSizeBytes,
     maxDepth: options.maxDirectoryDepth,
+    ignore: config.ignore,
   })
   checkDeadline()
   const files = inventory.files.map((entry) => entry.path)
   const sourceEntries = inventory.files.filter((entry) => isSourceFile(entry.path))
   const sourceEntriesWithinSize = sourceEntries.filter((entry) => entry.sizeBytes <= options.maxFileSizeBytes)
-  const astEntries = sourceEntriesWithinSize.filter((entry) => isAstSourceFile(entry.path))
-  const parseEntries = astEntries.slice(0, options.maxParseFiles)
+  const parseableEntries = sourceEntriesWithinSize.filter(
+    (entry) => isAstSourceFile(entry.path) || isStructuredLanguageFile(entry.path)
+  )
+  const parseEntries = parseableEntries.slice(0, options.maxParseFiles)
   const parsePaths = new Set(parseEntries.map((entry) => entry.path))
   const entryByPath = new Map(inventory.files.map((entry) => [entry.path, entry]))
 
@@ -178,10 +237,11 @@ export function runAnalysis(
   const lineCounts = new Map<string, number>()
   const sourceImports = new Map<string, string[]>()
   const exportedByFile = new Map<string, string[]>()
-  const importsBySource = new Map<string, string[]>()
+  const importedNamesByTarget = new Map<string, Set<string>>()
   const graphNodes = new Set<string>()
   const edges: [string, string][] = []
   const secretFindings: Finding[] = []
+  const unsafeFindings: Finding[] = []
   const a11yFindings: Finding[] = []
   const sourceEnvSet = new Set<string>()
   const tokenTextCache = new Map<string, string | null>()
@@ -246,11 +306,14 @@ export function runAnalysis(
 
     let parsed
     try {
-      parsed = parseFile(entry.path, text, repoDir)
+      parsed = isStructuredLanguageFile(entry.path)
+        ? parseStructuredLanguageFile(entry.path, text, repoDir)
+        : parseFile(entry.path, text, repoDir)
     } catch {
       parseFailedFiles++
       continue
     }
+    for (const envName of parsed.processEnv) sourceEnvSet.add(envName)
     if (parsed.parseFailed) parseFailedFiles++
     else {
       // Count successes only: `parsedFiles` feeds the "N of M files were
@@ -264,6 +327,7 @@ export function runAnalysis(
       })
     }
 
+    unsafeFindings.push(...unsafeCallFindings(parsed.unsafeCalls, relativePath))
     components += parsed.components
     hooks += parsed.hooks
     anyTypes += parsed.anyTypes
@@ -278,7 +342,14 @@ export function runAnalysis(
 
     const imports = [...parsed.imports]
     sourceImports.set(relativePath, imports)
-    importsBySource.set(relativePath, [...parsed.imports, ...parsed.importedSymbols])
+    for (const [target, names] of Object.entries(parsed.importedNamesByTarget)) {
+      let used = importedNamesByTarget.get(target)
+      if (!used) {
+        used = new Set<string>()
+        importedNamesByTarget.set(target, used)
+      }
+      for (const name of names) used.add(name)
+    }
     if (parsed.exportedNames.length || parsed.hasDefaultExport) {
       exportedByFile.set(relativePath, [...parsed.exportedNames, parsed.hasDefaultExport ? 'default' : ''].filter(Boolean))
     }
@@ -299,8 +370,20 @@ export function runAnalysis(
     return readText(file, options.maxFileSizeBytes, entry.sizeBytes)
   }
   const unusedDeps = detectUnusedDeps(repoDir, importedSpecifiers, readBoundedText)
-  const deadExports = detectDeadExports(exportedByFile, importsBySource)
+  const deadExports = detectDeadExports(exportedByFile, importedNamesByTarget)
   checkDeadline()
+
+  // Credentials leak through config, env, CI and infra files far more often than
+  // through application source, which is all the original scan covered.
+  for (const entry of inventory.files) {
+    checkDeadline()
+    if (isSourceFile(entry.path)) continue
+    if (!isSecretScannableFile(entry.relativePath)) continue
+    if (entry.sizeBytes > options.maxFileSizeBytes) continue
+    const text = readBoundedText(entry.path)
+    if (text == null) continue
+    secretFindings.push(...scanSecrets(text, entry.relativePath))
+  }
 
   const componentEntries = inventory.files.filter((entry) => matchesComponentDirectory(entry.relativePath))
   const componentDirectories = [...new Set(
@@ -326,26 +409,46 @@ export function runAnalysis(
   const designSystem = auditDesignSystem(repoDir, files, readBoundedText, componentSummary)
   checkDeadline()
   const secrets = secretFindings.filter((finding) => finding.severity === 'critical')
+  const weakSecrets = secretFindings.filter((finding) => finding.severity !== 'critical')
   const env = envCheck(repoDir, sourceEnvSet)
-  const readmeExists = fs.existsSync(path.join(repoDir, 'README.md')) || fs.existsSync(path.join(repoDir, 'readme.md'))
+  const readmePath = ['README.md', 'readme.md', 'README', 'README.mdx']
+    .map((name) => path.join(repoDir, name))
+    .find((candidate) => fs.existsSync(candidate))
+  const readmeExists = readmePath != null
+  // Presence alone says nothing: a one-line stub and a real guide both "have a README".
+  let readmeBytes = 0
+  if (readmePath) {
+    try {
+      readmeBytes = fs.statSync(readmePath).size
+    } catch {
+      readmeBytes = 0
+    }
+  }
   const commentRatio = commentLines / Math.max(1, structure.loc)
 
   const textAssetExtensions = new Set(['.css', '.scss', '.sass', '.less', '.html', '.md', '.mdx'])
+  const envExampleNames = new Set<string>(ENV_EXAMPLE_FILES)
   const relevantTextEntries = inventory.files.filter((entry) => {
     const base = path.basename(entry.path)
     return isSourceFile(entry.path) ||
       base === 'package.json' ||
-      base === '.env.example' ||
+      envExampleNames.has(base) ||
       TOKEN_CANDIDATE_RE.test(base) ||
       TAILWIND_CANDIDATE_RE.test(base) ||
       (matchesComponentDirectory(entry.relativePath) && textAssetExtensions.has(path.extname(entry.path).toLowerCase()))
   })
   const skippedLargeFiles = relevantTextEntries.filter((entry) => entry.sizeBytes > options.maxFileSizeBytes).length
-  const unsupportedSourceFiles = sourceEntries.filter((entry) => !isAstSourceFile(entry.path)).length
-  const parserLimitReached = astEntries.length > parseEntries.length
+  const unsupportedSourceFiles = sourceEntries.filter(
+    (entry) => !isAstSourceFile(entry.path) && !isStructuredLanguageFile(entry.path)
+  ).length
+  // Source in languages the engine cannot parse at all (Go, Python, Rust, …). Without
+  // this the report looks complete for a repository none of whose code was read.
+  const foreignSourceEntries = inventory.files.filter((entry) => isForeignSourceFile(entry.path))
+  const foreignSourceFiles = foreignSourceEntries.length
+  const parserLimitReached = parseableEntries.length > parseEntries.length
   const partial = Boolean(
     inventory.truncated || skippedLargeFiles || parserLimitReached || parseFailedFiles ||
-    unsupportedSourceFiles || unreadableSourceFiles
+    unsupportedSourceFiles || unreadableSourceFiles || foreignSourceFiles
   )
   const coverage = {
     filesIncluded: inventory.files.length,
@@ -355,6 +458,7 @@ export function runAnalysis(
     parseFailedFiles,
     skippedLargeFiles,
     unsupportedSourceFiles,
+    foreignSourceFiles,
     unreadableSourceFiles,
     truncated: inventory.truncated,
     partial,
@@ -370,8 +474,10 @@ export function runAnalysis(
   }
 
   const findings: Finding[] = [
-    ...secretFindings.slice(0, 5),
-    ...a11yFindings.slice(0, 50),
+    // Budgets are applied in finalizeFindings; no rule is truncated before ordering.
+    ...secretFindings,
+    ...unsafeFindings,
+    ...a11yFindings,
     ...structureFindings(structure),
     ...dependencyFindings({ circularDeps, unusedDeps, deadExports, anyTypes, consoleLogs }),
     ...perfFindings({ reactFiles, clientFiles, imgTags, nextImage }),
@@ -388,16 +494,24 @@ export function runAnalysis(
       reasons.push(`${skippedLargeFiles} file(s) larger than ${Math.round(options.maxFileSizeBytes / 1024)} KiB were not read.`)
     }
     if (parserLimitReached) {
-      reasons.push(`AST inspection was capped at ${options.maxParseFiles.toLocaleString()} of ${astEntries.length.toLocaleString()} supported source files.`)
+      reasons.push(`Source inspection was capped at ${options.maxParseFiles.toLocaleString()} of ${parseableEntries.length.toLocaleString()} supported source files.`)
     }
     if (parseFailedFiles) reasons.push(`${parseFailedFiles} source file(s) could not be parsed.`)
     if (unsupportedSourceFiles) reasons.push(`${unsupportedSourceFiles} Vue/Svelte source file(s) were counted but not AST-analyzed.`)
+    if (foreignSourceFiles) {
+      reasons.push(
+        `${foreignSourceFiles} source file(s) are in languages this engine cannot analyze (credential scanning still applied); structure, dependency and complexity findings do not cover them.`
+      )
+    }
     if (unreadableSourceFiles) reasons.push(`${unreadableSourceFiles} source file(s) could not be read as bounded UTF-8 text.`)
+    const nothingParsed = parsedFiles === 0 && foreignSourceFiles > 0
     findings.push({
       id: 'analysis-coverage',
       category: 'analysis',
-      severity: 'warning',
-      title: 'Partial analysis — review scan coverage',
+      severity: nothingParsed ? 'critical' : 'warning',
+      title: nothingParsed
+        ? 'No source code was analyzed — scores reflect repository layout only'
+        : 'Partial analysis — review scan coverage',
       detail: reasons.join(' '),
       count: skippedLargeFiles + parseFailedFiles + unreadableSourceFiles,
       evidence: [
@@ -435,6 +549,22 @@ export function runAnalysis(
       detail: 'The scan found large source files but few recognizable React components; confirm that this matches the project architecture.',
     })
   }
+  if (configError) {
+    findings.push({
+      id: 'arbor-config-invalid',
+      ruleId: 'arbor-config-invalid',
+      category: 'analysis',
+      severity: 'warning',
+      title: 'Invalid .arbor.json — configuration ignored',
+      detail: `.arbor.json could not be used: ${configError}. The scan ran with built-in defaults.`,
+      evidence: [`.arbor.json rejected (${configError})`],
+    })
+  }
+
+  const disabled = disabledRuleIds(config)
+  const activeFindings = disabled.size
+    ? findings.filter((finding) => !disabled.has(finding.ruleId ?? finding.id))
+    : findings
 
   const scores = computeScores({
     avgFileLines: structure.avgFileLines,
@@ -454,6 +584,14 @@ export function runAnalysis(
     commentRatio: metrics.commentRatio,
     jsdocCount,
     secrets: secrets.length,
+    weakSecrets: weakSecrets.length,
+    injectionRisks: unsafeFindings.filter((finding) => finding.severity === 'critical').length,
+    unsafePatterns: unsafeFindings.filter((finding) => finding.severity !== 'critical').length,
+    readmeBytes,
+    analyzedFiles: parsedFiles,
+    reactFiles,
+    // Mean outgoing local imports per module: the coupling signal the graph already had.
+    avgFanOut: graphNodes.size > 0 ? edges.length / graphNodes.size : 0,
     missingEnvDocs: env.missingFromExample.length,
     hasEnvExample: env.hasExample,
     dsComponentFiles: designSystem.componentFiles,
@@ -495,7 +633,7 @@ export function runAnalysis(
     },
     importGraph: { nodes: [...graphNodes], edges } as ImportGraph,
     designSystem,
-    findings: findings.map(enrichFinding).slice(0, 50),
+    findings: finalizeFindings(activeFindings),
     scores,
   }
 }

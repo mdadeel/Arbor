@@ -15,7 +15,6 @@ export type RecommendedActionFindingInput = {
   line?: number
   count?: number
   paths?: string[]
-  policySuppressed?: boolean
 }
 
 export type RecommendedAction = {
@@ -257,9 +256,7 @@ export function buildRecommendedActions(
   const limit = Math.max(1, options?.limit ?? 5)
   const fanInMap = buildFanInMap(options?.dependencyGraph)
 
-  const active = findings.filter((finding) => !finding.policySuppressed)
-
-  const enriched = active.map((finding, idx) => {
+  const enriched = findings.map((finding, idx) => {
     const location = formatLocation(finding)
     const { score: blastRadiusScore, label: blastRadiusLabel, fanIn } = computeBlastRadius(
       finding,

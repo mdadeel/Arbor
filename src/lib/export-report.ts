@@ -1,6 +1,4 @@
 import type { FindingData } from '@/components/dashboard/finding-item'
-import { parseHotspotReport } from '@/components/dashboard/hotspot-table'
-import { parseOwnershipReport } from '@/components/dashboard/ownership-map'
 import { buildRecommendedActions } from '@/lib/recommended-actions'
 
 export interface ExportableProject {
@@ -57,13 +55,24 @@ export function generateMarkdownReport(
 
   const findings = analysis.findings ?? []
   const criticalFindings = findings.filter((f) => f.severity === 'critical')
+  const criticalSecurity = criticalFindings.filter((f) => f.category === 'security').length
   const warningFindings = findings.filter((f) => f.severity === 'warning')
   const infoFindings = findings.filter((f) => f.severity === 'info')
 
   const metrics = analysis.metrics ?? {}
-  const totalLoc = (metrics.totalLoc as number) ?? (metrics.linesOfCode as number) ?? 'N/A'
-  const totalFiles = (metrics.totalFiles as number) ?? (metrics.fileCount as number) ?? 'N/A'
+  const totalLoc = (metrics.totalLoc as number) ?? (metrics.linesOfCode as number) ?? (metrics.loc as number) ?? 'N/A'
+  const totalFiles = (metrics.totalFiles as number) ?? (metrics.fileCount as number) ?? (metrics.files as number) ?? 'N/A'
   const circularDeps = (metrics.circularDeps as string[][]) ?? []
+  const hotspots = Array.isArray(metrics.hotspots)
+    ? (metrics.hotspots as Array<{
+        file: string
+        churn: number
+        cyclomaticComplexity: number
+        loc?: number
+        score: number
+        tier?: string
+      }>)
+    : []
 
   const stack = analysis.techStack
 
@@ -79,13 +88,13 @@ export function generateMarkdownReport(
     ``,
     `| Metric | Score | Grade | Status |`,
     `|---|---|---|---|`,
-    `| **Overall Score** | **${analysis.overallScore ?? 'N/A'}/100** | ${getGrade(analysis.overallScore)} | ${getStatus(analysis.overallScore)} |`,
-    `| Architecture | ${analysis.architectureScore ?? 'N/A'}/100 | ${getGrade(analysis.architectureScore)} | ${getStatus(analysis.architectureScore)} |`,
-    `| Tech Debt | ${analysis.techDebtScore ?? 'N/A'}/100 | ${getGrade(analysis.techDebtScore)} | ${getStatus(analysis.techDebtScore)} |`,
-    `| Performance | ${analysis.performanceScore ?? 'N/A'}/100 | ${getGrade(analysis.performanceScore)} | ${getStatus(analysis.performanceScore)} |`,
-    `| Documentation | ${analysis.documentationScore ?? 'N/A'}/100 | ${getGrade(analysis.documentationScore)} | ${getStatus(analysis.documentationScore)} |`,
-    `| Security | ${analysis.securityScore ?? 'N/A'}/100 | ${getGrade(analysis.securityScore)} | ${getStatus(analysis.securityScore)} |`,
-    `| Design System | ${analysis.designSystemScore ?? 'N/A'}/100 | ${getGrade(analysis.designSystemScore)} | ${getStatus(analysis.designSystemScore)} |`,
+    `| **Overall Score** | **${formatScore(analysis.overallScore)}** | ${getGrade(analysis.overallScore, criticalFindings.length)} | ${getStatus(analysis.overallScore, criticalFindings.length)} |`,
+    `| Architecture | ${formatScore(analysis.architectureScore)} | ${getGrade(analysis.architectureScore)} | ${getStatus(analysis.architectureScore)} |`,
+    `| Tech Debt | ${formatScore(analysis.techDebtScore)} | ${getGrade(analysis.techDebtScore)} | ${getStatus(analysis.techDebtScore)} |`,
+    `| Performance | ${formatScore(analysis.performanceScore)} | ${getGrade(analysis.performanceScore)} | ${getStatus(analysis.performanceScore)} |`,
+    `| Documentation | ${formatScore(analysis.documentationScore)} | ${getGrade(analysis.documentationScore)} | ${getStatus(analysis.documentationScore)} |`,
+    `| Security | ${formatScore(analysis.securityScore)} | ${getGrade(analysis.securityScore, criticalSecurity)} | ${getStatus(analysis.securityScore, criticalSecurity)} |`,
+    `| Design System | ${formatScore(analysis.designSystemScore)} | ${getGrade(analysis.designSystemScore)} | ${getStatus(analysis.designSystemScore)} |`,
     ``,
     `---`,
     ``,
@@ -144,60 +153,28 @@ export function generateMarkdownReport(
     md.push(``)
   }
 
-  const hotspotReport = parseHotspotReport(metrics.hotspots)
-  if (hotspotReport && hotspotReport.entries.length > 0) {
+  if (hotspots.length > 0) {
     md.push(
       `---`,
       ``,
-      `## Code Hotspots (Git Churn × AST Complexity)`,
+      `## Churn × Complexity Hotspots`,
       ``,
-      `| Rank | File | Score | Risk | Churn | AST Complexity |`,
-      `|---|---|---|---|---|---|`
+      `Files that change often and have high AST cyclomatic complexity (based on up to 100 recent commits):`,
+      ``,
+      `| File | Recent commits | Complexity | LOC | Score | Risk |`,
+      `|---|---|---|---|---|---|`,
+      ...hotspots.map(
+        (hotspot) =>
+          `| \`${hotspot.file}\` | ${hotspot.churn} | ${hotspot.cyclomaticComplexity} | ${hotspot.loc ?? 'N/A'} | ${hotspot.score} | ${hotspot.tier ?? 'N/A'} |`
+      ),
+      ``
     )
-    for (const h of hotspotReport.entries.slice(0, 10)) {
-      md.push(
-        `| ${h.rank} | \`${h.file}\` | **${h.hotspotScore}/100** | ${h.risk.toUpperCase()} | ${h.commits} commits (±${h.linesChanged} lines) | CC ${h.cyclomaticComplexity} · ${h.loc} LOC |`
-      )
-    }
-    md.push(``)
-  }
-
-  const ownershipReport = parseOwnershipReport(metrics.ownership)
-  if (ownershipReport && ownershipReport.directories.length > 0) {
-    md.push(
-      `---`,
-      ``,
-      `## Ownership Map & Directory Bus Factor`,
-      ``,
-      `- **Overall Repository Bus Factor:** ${ownershipReport.overallBusFactor > 0 ? ownershipReport.overallBusFactor : 'N/A'} (${ownershipReport.totalContributors} human contributors across ${ownershipReport.commitsAnalyzed} commits)`,
-      `- **Existing CODEOWNERS:** ${ownershipReport.existingCodeownersPath ? `\`${ownershipReport.existingCodeownersPath}\`` : 'None detected'}`,
-      ``,
-      `| Directory | Files | Bus Factor | Risk | Suggested Owners | Activity |`,
-      `|---|---|---|---|---|---|`
-    )
-    for (const dir of ownershipReport.directories) {
-      const ownersCell = dir.suggestedOwners.length > 0 ? `\`${dir.suggestedOwners.join(' ')}\`` : 'Inherits `*`'
-      md.push(
-        `| \`${dir.pattern}\` | ${dir.fileCount} | **${dir.busFactor > 0 ? dir.busFactor : '—'}** | ${dir.risk.toUpperCase()} | ${ownersCell} | ${dir.commits} commits (±${dir.linesChanged} lines) |`
-      )
-    }
-    if (ownershipReport.suggestedCodeowners) {
-      md.push(
-        ``,
-        `### Suggested \`.github/CODEOWNERS\``,
-        ``,
-        '```codeowners',
-        ownershipReport.suggestedCodeowners.trimEnd(),
-        '```'
-      )
-    }
-    md.push(``)
   }
 
   md.push(`---`, ``, `## Audit Findings & Action Items`, ``)
 
   if (findings.length === 0) {
-    md.push(`*No architectural debt or security issues found. Excellent work!*`, ``)
+    md.push(`*No findings in the files Arbor inspected.*`, ``)
   } else {
     if (criticalFindings.length > 0) {
       md.push(`### 🔴 Critical Issues (${criticalFindings.length})`, ``)
@@ -242,7 +219,7 @@ export function generateMarkdownReport(
   md.push(
     `---`,
     ``,
-    `*Generated automatically by [Arbor](http://localhost:3000) — AST Architectural Code Analysis.*`
+    `*Generated automatically by [Arbor](https://arborgit.vercel.app) — AST Architectural Code Analysis.*`
   )
 
   return md.join('\n')
@@ -291,8 +268,14 @@ export function downloadFile(filename: string, content: string, mimeType: string
   URL.revokeObjectURL(url)
 }
 
-function getGrade(score?: number | null): string {
+function formatScore(score?: number | null): string {
+  return score == null ? 'N/A' : `${score}/100`
+}
+
+/** An open critical finding caps the grade at C, whatever the score. */
+export function getGrade(score?: number | null, criticalCount = 0): string {
   if (score == null) return 'N/A'
+  if (criticalCount > 0 && score >= 60) return 'C'
   if (score >= 90) return 'A+'
   if (score >= 80) return 'A'
   if (score >= 70) return 'B'
@@ -300,8 +283,9 @@ function getGrade(score?: number | null): string {
   return 'D'
 }
 
-function getStatus(score?: number | null): string {
+function getStatus(score?: number | null, criticalCount = 0): string {
   if (score == null) return 'Not Scored'
+  if (criticalCount > 0) return `${criticalCount} critical open`
   if (score >= 80) return 'Healthy'
   if (score >= 60) return 'Warning'
   return 'Needs Attention'

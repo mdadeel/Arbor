@@ -3,12 +3,12 @@
 import { useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { signIn } from 'next-auth/react'
-import { AlertCircle, AlertTriangle, ArrowRight, Github, Loader2, Lock, X } from 'lucide-react'
+import { Github, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Notice } from '@/components/ui/notice'
 
 export function GithubSignInButton({ configured }: { configured: boolean }) {
   const [loading, setLoading] = useState(false)
-  const [dismissedError, setDismissedError] = useState(false)
 
   const searchParams = useSearchParams()
   const error = searchParams.get('error')
@@ -42,60 +42,17 @@ export function GithubSignInButton({ configured }: { configured: boolean }) {
   }
 
   return (
-    <div className="w-full space-y-4">
-      {error && !dismissedError && (
-        <div className="relative rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 pr-8 text-xs text-red-300 space-y-1 animate-in fade-in duration-200">
-          <button
-            onClick={() => setDismissedError(true)}
-            className="absolute top-2.5 right-2.5 text-red-400 hover:text-red-200 transition-colors"
-            title="Dismiss notice"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-          <div className="flex items-center gap-2 font-semibold">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
-            <span>Authentication Error</span>
-          </div>
-          <p className="text-[11px] text-red-200/90 leading-relaxed">
-            {getErrorMessage(error)}
-          </p>
-        </div>
-      )}
-
+    <div className="space-y-4">
+      {error && <Notice tone="error">{getErrorMessage(error)}</Notice>}
       {configured ? (
-        <div className="space-y-3">
-          <Button
-            size="lg"
-            className="w-full h-11 gap-2.5 font-medium text-sm transition-all"
-            onClick={handleSignIn}
-            disabled={loading}
-          >
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Github className="h-4 w-4" />
-            )}
-            <span>Continue with GitHub</span>
-            <ArrowRight className="h-4 w-4 ml-auto opacity-60" />
-          </Button>
-
-          <div className="flex items-center justify-center gap-1.5 text-[11px] text-label-tertiary">
-            <Lock className="h-3 w-3" />
-            <span>Review requested permissions · Temporary clone removed after analysis</span>
-          </div>
-        </div>
+        <Button size="lg" className="w-full" onClick={handleSignIn} disabled={loading}>
+          {loading ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Github aria-hidden="true" />}
+          {loading ? 'Opening GitHub…' : 'Continue with GitHub'}
+        </Button>
       ) : (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-300 space-y-2">
-          <div className="flex items-center gap-2 font-semibold">
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
-            <span>GitHub OAuth Credentials Required</span>
-          </div>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
-            Set <code className="font-mono text-foreground">GITHUB_CLIENT_ID</code> and{' '}
-            <code className="font-mono text-foreground">GITHUB_CLIENT_SECRET</code> in your{' '}
-            <code className="font-mono text-foreground">.env</code> file or environment variables.
-          </p>
-        </div>
+        <Notice tone="warning">
+          GitHub sign-in is not set up on this server. Whoever runs it needs to set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.
+        </Notice>
       )}
     </div>
   )
