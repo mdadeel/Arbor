@@ -1,4 +1,5 @@
 {
+  "buildCommand": "bash scripts/bundle-git.sh && npm run build",
   "crons": [
     {
       "path": "/api/worker/process",

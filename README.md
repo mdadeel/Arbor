@@ -23,7 +23,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
 - Trust controls: glob-aware `.gitignore`, per-repo `.arbor.json`, finding suppression with restore, and scan-to-scan diffs
 - Optional BYOK AI advisor (OpenAI/Anthropic) for per-finding suggestions and report action plans; keys are encrypted and write-only, only finding metadata/report summaries are sent, and AI never changes scores or findings
 - Markdown, JSON, and SARIF 2.1.0 report export (SARIF for GitHub code scanning)
-- Optional public SVG score badge at `GET /api/badge/[projectId]` (exposes only the latest completed overall score, or `n/a`; copy the Markdown snippet from the export menu)
+- Optional public SVG score badge at `GET /api/badge/[projectId]` (public repositories only; exposes only the latest completed overall score, or `n/a`; copy the Markdown snippet from the export menu)
 - Pull request checks: signature-verified GitHub webhook (`POST /api/github/webhook`) analyzes PR head commits and posts an `arbor/code-health` commit status (fails when the PR adds critical findings compared with the latest default-branch report); switched on per project in the Settings tab
 - Scheduled re-scans: daily or weekly schedule per project, dispatched by the existing `/api/worker/process` cron worker when due
 - Local CLI (`npm run arbor -- [path]`) over the pure engine (no DB, network, OSV.dev, or AI) and a composite GitHub Action (`action.yml`) that uploads SARIF and can fail on critical or warning findings
@@ -49,7 +49,7 @@ Deterministic codebase architecture and health reports for GitHub repositories. 
    curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/worker/process
    ```
 
-   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. Each processor run also enqueues projects whose scheduled re-scan is due. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score). PR checks require `GITHUB_WEBHOOK_SECRET` on the server and the GitHub App installed on the repository (with an OAuth App: a token with admin access, to create a repository webhook). Public share links are opt-in per report snapshot and can be revoked from the report at any time (the project owner remains hidden and no source files are included).
+   `GET /api/health` reports database readiness. `.github/workflows/analysis-cron.yml` calls the processor every 5 minutes in hosted deployments; `vercel.json` configures a daily fallback cron. Each processor run also enqueues projects whose scheduled re-scan is due. `GET /api/badge/<projectId>` serves a cacheable SVG score badge for completed analyses (no authentication; exposes only the overall score, and `n/a` for private repositories). On Vercel, `scripts/bundle-git.sh` ships Git with the API routes because functions have none. PR checks require `GITHUB_WEBHOOK_SECRET` on the server and the GitHub App installed on the repository (with an OAuth App: a token with admin access, to create a repository webhook). Public share links are opt-in per report snapshot and can be revoked from the report at any time (the project owner remains hidden and no source files are included).
 
 ## Scripts
 

@@ -12,8 +12,8 @@ const PUBLIC_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalidate=
 
 /**
  * Public SVG score badge keyed by project id. Exposes only the latest
- * completed overall score; unknown projects and lookup failures render an
- * uncached neutral `n/a` badge.
+ * completed overall score of public repositories; private or unknown projects
+ * and lookup failures render the same uncached neutral `n/a` badge.
  */
 export async function GET(
   _request: Request,
@@ -24,7 +24,7 @@ export async function GET(
   let found = false
   try {
     const analysis = await prisma.analysis.findFirst({
-      where: { projectId: id, status: 'completed', pullRequestNumber: null },
+      where: { projectId: id, status: 'completed', pullRequestNumber: null, project: { repoPrivate: false } },
       orderBy: { createdAt: 'desc' },
       select: { overallScore: true },
     })

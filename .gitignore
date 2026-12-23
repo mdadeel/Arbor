@@ -35,6 +35,7 @@ nohup.out
 
 # Runtime, Hosting & Serverless
 .vercel/
+/vendor/git/
 .netlify/
 .turbo/
 

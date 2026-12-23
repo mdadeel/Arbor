@@ -3,6 +3,7 @@ import path from 'node:path'
 import { simpleGit } from 'simple-git'
 import { env } from '@/lib/env'
 import { normalizeGitHubRepoUrl } from '@/lib/github-repo'
+import { gitPathEnv } from './git-env'
 
 export interface CloneResult {
   sha: string
@@ -92,14 +93,13 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
     timeout: { block: env.CLONE_TIMEOUT * 1000 },
     maxConcurrentProcesses: 1,
     // simple-git v4 blocks GIT_* env vars unless explicitly allowlisted.
-    allowEnvironment: ['GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1'],
+    allowEnvironment: ['GIT_SSL_CAINFO', 'GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1'],
     unsafe: { allowUnsafeAskPass: true, allowUnsafeConfigEnvCount: true, allowUnsafeCredentialHelper: true },
   }
   // Some hosts (e.g. an IDE terminal) provide GIT_ASKPASS for credential
   // lookup. simple-git replaces the child env, so forward it explicitly.
   const baseGitEnv = {
-    PATH: process.env.PATH ?? '',
-    HOME: process.env.HOME ?? '',
+    ...gitPathEnv(),
     ...(process.env.GIT_ASKPASS ? { GIT_ASKPASS: process.env.GIT_ASKPASS } : {}),
     GIT_TERMINAL_PROMPT: '0',
     // Never fall back to a GitHub login saved on the host: it could expose the operator's repositories.

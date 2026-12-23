@@ -42,6 +42,6 @@ export const faqs: FaqItem[] = [
   {
     question: 'Who can see my projects and reports?',
     answer:
-      'Each project belongs to the GitHub account that connected it. Reports, history, and exports are private to that signed-in owner by default. The owner can create a read-only share link for one report and revoke it at any time, or embed a score badge that shows only the latest overall score.',
+      'Each project belongs to the GitHub account that connected it. Reports, history, and exports are private to that signed-in owner by default. The owner can create a read-only share link for one report and revoke it at any time, or, for a public repository, embed a score badge that shows only the latest overall score.',
   },
 ]

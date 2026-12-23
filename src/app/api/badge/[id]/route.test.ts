@@ -38,7 +38,8 @@ describe('GET /api/badge/[id]', () => {
     expect(body).toContain('<svg')
     expect(body).toContain('>88/100</text>')
     expect(findFirstMock).toHaveBeenCalledWith({
-      where: { projectId: 'proj-1', status: 'completed', pullRequestNumber: null },
+      // Private repositories must never match: badge URLs are public.
+      where: { projectId: 'proj-1', status: 'completed', pullRequestNumber: null, project: { repoPrivate: false } },
       orderBy: { createdAt: 'desc' },
       select: { overallScore: true },
     })

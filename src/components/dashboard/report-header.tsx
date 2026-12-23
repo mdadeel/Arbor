@@ -94,13 +94,15 @@ export function ReportHeader({ project, report, busyLabel, onAnalyze }: ReportHe
                   <DropdownMenuItem onSelect={() => copy(generateMarkdownReport(project, report), 'Report copied as Markdown.')}>
                     <Copy aria-hidden="true" /> Copy as Markdown
                   </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      copy(`![Arbor score](${window.location.origin}/api/badge/${project.id})`, 'Badge copied. Paste it into your README.')
-                    }
-                  >
-                    <Award aria-hidden="true" /> Copy README badge
-                  </DropdownMenuItem>
+                  {!project.repoPrivate && (
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        copy(`![Arbor score](${window.location.origin}/api/badge/${project.id})`, 'Badge copied. Paste it into your README.')
+                      }
+                    >
+                      <Award aria-hidden="true" /> Copy README badge
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => download('md', 'text/markdown', generateMarkdownReport)}>
                     <Download aria-hidden="true" /> Download Markdown

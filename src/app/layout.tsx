@@ -1,11 +1,19 @@
 import type { Metadata } from 'next'
-import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google'
+import localFont from 'next/font/local'
 import './globals.css'
 import { TRPCProvider } from '@/lib/trpc-provider'
 
-// Self-hosted by next/font, so visitors' browsers never contact Google.
-const sans = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-sans' })
-const mono = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-mono' })
+// IBM Plex, latin subset. The files live in the repo so a build never depends on Google Fonts.
+const sans = localFont({ src: './fonts/ibm-plex-sans.woff2', weight: '400 700', variable: '--font-sans' })
+const mono = localFont({
+  src: [
+    { path: './fonts/ibm-plex-mono-400.woff2', weight: '400' },
+    { path: './fonts/ibm-plex-mono-500.woff2', weight: '500' },
+    { path: './fonts/ibm-plex-mono-600.woff2', weight: '600' },
+  ],
+  variable: '--font-mono',
+  adjustFontFallback: false,
+})
 
 const appUrl = process.env.APP_URL || 'https://arborgit.vercel.app'
 

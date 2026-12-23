@@ -2,6 +2,7 @@
 // clone is analyzed and before the runner deletes the working copy.
 import { execFile } from 'node:child_process'
 import { parseGitLogNumstat, type GitChurnEntry } from '@/lib/hotspots'
+import { gitPathEnv } from './git-env'
 
 export const GIT_CHURN_TIMEOUT_MS = 5_000
 export const GIT_CHURN_MAX_COMMITS = 100
@@ -38,7 +39,7 @@ export async function collectGitChurn(
       execFile(
         'git',
         args,
-        { timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true, encoding: 'utf8' },
+        { timeout: timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, windowsHide: true, encoding: 'utf8', env: { ...process.env, ...gitPathEnv() } },
         (error, output) => {
           if (error) reject(error)
           else resolve(output)
