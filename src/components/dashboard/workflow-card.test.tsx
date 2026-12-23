@@ -11,12 +11,13 @@ const baseProps = {
   nextScanAt: null,
   lastScheduledScanAt: null,
   prChecksAvailable: true,
+  initialPrChecks: false,
 }
 
 describe('WorkflowCard', () => {
   it('saves schedule changes with the selected cadence', async () => {
     const onSaveSchedule = vi.fn().mockResolvedValue(undefined)
-    render(<WorkflowCard {...baseProps} onSaveSchedule={onSaveSchedule} onEnablePrChecks={vi.fn()} />)
+    render(<WorkflowCard {...baseProps} onSaveSchedule={onSaveSchedule} onSetPrChecks={vi.fn()} />)
 
     fireEvent.click(screen.getByLabelText('Scheduled re-scans'))
     fireEvent.change(screen.getByLabelText('Scan cadence'), { target: { value: 'daily' } })
@@ -36,7 +37,7 @@ describe('WorkflowCard', () => {
         nextScanAt="2026-12-21T10:00:00.000Z"
         lastScheduledScanAt="2026-12-20T10:00:00.000Z"
         onSaveSchedule={vi.fn()}
-        onEnablePrChecks={vi.fn()}
+        onSetPrChecks={vi.fn()}
       />
     )
 
@@ -44,22 +45,33 @@ describe('WorkflowCard', () => {
     expect(screen.getByText(/Last scheduled scan: 2026-12-20/)).toBeTruthy()
   })
 
-  it('connects PR checks and reports success', async () => {
-    const onEnablePrChecks = vi.fn().mockResolvedValue({ created: true, url: 'https://arbor.example/api/github/webhook' })
-    render(<WorkflowCard {...baseProps} onSaveSchedule={vi.fn()} onEnablePrChecks={onEnablePrChecks} />)
+  it('turns PR checks on and off', async () => {
+    const onSetPrChecks = vi.fn().mockResolvedValue(undefined)
+    render(<WorkflowCard {...baseProps} onSaveSchedule={vi.fn()} onSetPrChecks={onSetPrChecks} />)
+    const toggle = screen.getByLabelText('Pull request checks') as HTMLInputElement
 
-    fireEvent.click(screen.getByRole('button', { name: 'Set up PR checks' }))
+    fireEvent.click(toggle)
+    expect(await screen.findByText('Pull request checks are on.')).toBeTruthy()
+    expect(toggle.checked).toBe(true)
 
-    expect(await screen.findByRole('status')).toHaveProperty(
-      'textContent',
-      expect.stringContaining('PR checks connected')
-    )
-    expect(onEnablePrChecks).toHaveBeenCalledTimes(1)
+    fireEvent.click(toggle)
+    expect(await screen.findByText('Pull request checks are off.')).toBeTruthy()
+    expect(onSetPrChecks.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('leaves PR checks off when GitHub refuses', async () => {
+    const onSetPrChecks = vi.fn().mockRejectedValue(new Error('Give Arbor access to a/b first'))
+    render(<WorkflowCard {...baseProps} onSaveSchedule={vi.fn()} onSetPrChecks={onSetPrChecks} />)
+
+    fireEvent.click(screen.getByLabelText('Pull request checks'))
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Give Arbor access')
+    expect((screen.getByLabelText('Pull request checks') as HTMLInputElement).checked).toBe(false)
   })
 
   it('surfaces errors as an alert', async () => {
     const onSaveSchedule = vi.fn().mockRejectedValue(new Error('GitHub denied webhook management'))
-    render(<WorkflowCard {...baseProps} onSaveSchedule={onSaveSchedule} onEnablePrChecks={vi.fn()} />)
+    render(<WorkflowCard {...baseProps} onSaveSchedule={onSaveSchedule} onSetPrChecks={vi.fn()} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
 
@@ -72,12 +84,12 @@ describe('WorkflowCard', () => {
         {...baseProps}
         prChecksAvailable={false}
         onSaveSchedule={vi.fn()}
-        onEnablePrChecks={vi.fn()}
+        onSetPrChecks={vi.fn()}
       />
     )
 
-    const button = screen.getByRole('button', { name: 'Set up PR checks' }) as HTMLButtonElement
-    expect(button.disabled).toBe(true)
+    const toggle = screen.getByLabelText('Pull request checks') as HTMLInputElement
+    expect(toggle.disabled).toBe(true)
     expect(screen.getByText(/GITHUB_WEBHOOK_SECRET/)).toBeTruthy()
   })
 })

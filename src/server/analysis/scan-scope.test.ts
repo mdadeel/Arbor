@@ -56,6 +56,11 @@ describe('scan scope', () => {
 })
 
 describe('scanSecrets', () => {
+  it('does not mistake a URL path for a credential', () => {
+    expect(scanSecrets("RESET_PASSWORD: '/auth/reset-password/:token',", 'src/routes.js')).toEqual([])
+    expect(scanSecrets("password: '/hT9vLq2xW7pRz4K'", 'src/a.js')).toHaveLength(1)
+  })
+
   it('reports every occurrence, not just the first per pattern', () => {
     const text = [
       'const a = "ghp_' + 'a'.repeat(36) + '"',

@@ -11,6 +11,7 @@ export type AccessibleProject = {
   defaultBranch: string
   name: string
   repoPrivate: boolean
+  status: 'active' | 'archived'
 }
 
 /** Loads a project owned by the current user, or throws NOT_FOUND. */
@@ -26,6 +27,7 @@ export async function requireAccessibleProject(userId: string, slug: string): Pr
       defaultBranch: true,
       name: true,
       repoPrivate: true,
+      status: true,
     },
   })
   if (!project) throw new TRPCError({ code: 'NOT_FOUND', message: 'Project not found.' })

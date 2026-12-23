@@ -33,7 +33,7 @@ export interface SuppressFindingInput {
 async function refreshLatestSuppressedCounts(projectId: string): Promise<void> {
   const [latest, suppressions] = await Promise.all([
     prisma.analysis.findFirst({
-      where: { projectId, status: 'completed' },
+      where: { projectId, status: 'completed', pullRequestNumber: null },
       orderBy: { createdAt: 'desc' },
       select: { id: true, findings: true },
     }),

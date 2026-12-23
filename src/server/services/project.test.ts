@@ -49,7 +49,7 @@ describe('project service', () => {
       expect.objectContaining({
         where: { userId: 'user-1', status: 'active' },
         include: expect.objectContaining({
-          _count: { select: { analyses: true } },
+          _count: { select: { analyses: { where: { pullRequestNumber: null } } } },
           analyses: expect.objectContaining({ take: 6 }),
         }),
       })
@@ -98,7 +98,7 @@ describe('project service', () => {
     )
     expect(prisma.analysis.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { projectId: 'project-1', status: 'completed' },
+        where: { projectId: 'project-1', status: 'completed', pullRequestNumber: null },
       })
     )
   })

@@ -158,6 +158,8 @@ describe('processRepositoryAnalysis dependency advisory merge', () => {
       metrics: { hotspots?: Array<{ file: string; score: number }> }
     }
     expect(data.status).toBe('completed')
+    // Suppressing a finding hides it but never raises a score.
+    expect(data).toMatchObject({ securityScore: 77, overallScore: 79, architectureScore: 80 })
     expect(data.findings.map((finding) => finding.id)).toEqual([
       'secret-x',
       'dead-exports',

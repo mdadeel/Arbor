@@ -18,6 +18,8 @@ const finding: FindingData = {
   line: 12,
 }
 
+const openMenu = () => fireEvent.keyDown(screen.getByRole('button', { name: /more actions/i, hidden: true }), { key: 'Enter' })
+
 describe('FindingItem metadata', () => {
   it('renders the rule and the detection method for every finding', () => {
     render(<FindingItem finding={finding} />)
@@ -45,6 +47,7 @@ describe('FindingItem suppression', () => {
     const onSuppress = vi.fn()
     render(<FindingItem finding={finding} onSuppress={onSuppress} />)
 
+    openMenu()
     fireEvent.click(screen.getByText('Suppress in file'))
     expect(onSuppress).toHaveBeenCalledTimes(1)
   })
@@ -58,6 +61,7 @@ describe('FindingItem suppression', () => {
       />
     )
 
+    openMenu()
     fireEvent.click(screen.getByText('Suppress rule'))
     expect(onSuppress).toHaveBeenCalledTimes(1)
   })

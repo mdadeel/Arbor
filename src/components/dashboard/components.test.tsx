@@ -2,8 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import React from 'react'
 import { ScoreBadge, getScoreColor } from './score-badge'
-import { SummaryBar } from './summary-bar'
-import { TechStackBadge, TechStackGroup } from './tech-stack-badge'
 import { StatusBadge } from './status-badge'
 import { AnalysisProgress } from './analysis-progress'
 import { FindingItem } from './finding-item'
@@ -27,35 +25,6 @@ describe('ScoreBadge', () => {
   })
 })
 
-describe('SummaryBar', () => {
-  it('renders all 4 metrics properly', () => {
-    render(
-      <SummaryBar
-        counts={{
-          total: 10,
-          healthy: 6,
-          warning: 3,
-          error: 1,
-          unscanned: 0,
-        }}
-      />
-    )
-    expect(screen.getByText('10')).toBeDefined()
-    expect(screen.getByText('6')).toBeDefined()
-    expect(screen.getByText('3')).toBeDefined()
-    expect(screen.getByText('1')).toBeDefined()
-  })
-})
-
-describe('TechStackBadge', () => {
-  it('renders individual badges and groups', () => {
-    render(<TechStackGroup items={['Next.js', 'TypeScript', null, 'PostgreSQL']} />)
-    expect(screen.getByText('Next.js')).toBeDefined()
-    expect(screen.getByText('TypeScript')).toBeDefined()
-    expect(screen.getByText('PostgreSQL')).toBeDefined()
-  })
-})
-
 describe('StatusBadge', () => {
   it('renders status labels accurately', () => {
     render(<StatusBadge status="completed" />)
@@ -71,16 +40,22 @@ describe('StatusBadge', () => {
 
 describe('AnalysisProgress', () => {
   it.each([
-    ['queued', 'Queued'],
-    ['cloning', 'Preparing repository'],
-    ['analyzing', 'Inspecting codebase'],
-  ])('shows a live progress state for %s analyses', (status, stage) => {
+    ['queued', 'Queued', '0'],
+    ['cloning', 'Check access', '0'],
+    ['analyzing', 'Inspect code', '33'],
+  ])('shows a live progress state for %s analyses', (status, stage, percent) => {
     const view = render(<AnalysisProgress status={status} />)
     const content = view.container.textContent ?? ''
     expect(view.container.querySelector('[role="status"]')).not.toBeNull()
     expect(content).toContain(status === 'queued' ? 'Waiting to start' : 'Analysis in progress')
     expect(content).toContain(stage)
-    expect(content).toContain('No percentage or completion time is estimated')
+    expect(view.container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe(percent)
+  })
+
+  it('advances with the step the worker recorded', () => {
+    const { container } = render(<AnalysisProgress status="analyzing" metrics={{ progress: { step: 'save' } }} />)
+    expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('83')
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain('Save report')
   })
 
   it('does not show a running indicator for completed analyses', () => {

@@ -1,4 +1,5 @@
-import type { ScoreValue, Scores } from './types'
+import { DEPENDENCY_RULE_ID } from '@/lib/dependency-audit'
+import type { Finding, ScoreValue, Scores } from './types'
 
 export interface ScoreInput {
   avgFileLines: number
@@ -23,6 +24,10 @@ export interface ScoreInput {
   secrets: number
   /** Lower-confidence credential hits (name heuristics, fixtures). */
   weakSecrets: number
+  /** Request input passed straight to eval, a shell, or SQL. */
+  injectionRisks: number
+  /** The same calls with a value whose origin is unknown, and disabled TLS checks. */
+  unsafePatterns: number
   missingEnvDocs: number
   hasEnvExample: boolean
   dsComponentFiles: number
@@ -54,6 +59,18 @@ const WEIGHTS = {
   performance: 0.11,
   designSystem: 0.11,
 } as const
+
+function overallScore(scores: Omit<Scores, 'overall'>): ScoreValue {
+  let weightedTotal = 0
+  let weightSum = 0
+  for (const key of Object.keys(WEIGHTS) as (keyof typeof WEIGHTS)[]) {
+    const value = scores[key]
+    if (value == null) continue
+    weightedTotal += value * WEIGHTS[key]
+    weightSum += WEIGHTS[key]
+  }
+  return weightSum > 0 ? clamp(weightedTotal / weightSum) : null
+}
 
 export function computeScores(i: ScoreInput): Scores {
   const entryPoints = count(i.entryPoints)
@@ -129,6 +146,8 @@ export function computeScores(i: ScoreInput): Scores {
   // worst case for a static audit. Non-saturating, unlike the old 2-vs-200 tie.
   if (secrets > 0) security -= Math.min(90, 60 + (secrets - 1) * 15)
   security -= Math.min(10, weakSecrets * 2)
+  security -= Math.min(80, count(i.injectionRisks) * 40)
+  security -= Math.min(20, count(i.unsafePatterns) * 5)
   // An undocumented env var is hygiene, not a vulnerability. It used to cost 40.
   if (missingEnvDocs > 0) security -= Math.min(10, Math.ceil(missingEnvDocs / 4) * 2)
   if (!i.hasEnvExample) security -= 5
@@ -157,23 +176,26 @@ export function computeScores(i: ScoreInput): Scores {
     designSystem: clamp(designSystem),
   }
 
-  let weightedTotal = 0
-  let weightSum = 0
-  for (const key of Object.keys(WEIGHTS) as (keyof typeof WEIGHTS)[]) {
-    if (!measured[key]) continue
-    weightedTotal += values[key] * WEIGHTS[key]
-    weightSum += WEIGHTS[key]
-  }
-
   const score = (key: keyof typeof WEIGHTS): ScoreValue => (measured[key] ? values[key] : null)
 
-  return {
+  const scores = {
     architecture: score('architecture'),
     techDebt: score('techDebt'),
     performance: score('performance'),
     documentation: score('documentation'),
     security: score('security'),
     designSystem: score('designSystem'),
-    overall: weightSum > 0 ? clamp(weightedTotal / weightSum) : null,
   }
+  return { ...scores, overall: overallScore(scores) }
+}
+
+/** Vulnerable packages lower security, and overall with it. Capped so they cannot hide what the code itself scores. */
+export function applyAdvisories(scores: Scores, findings: readonly Finding[]): Scores {
+  if (scores.security == null) return scores
+  const packages = (severity: string) =>
+    findings.filter((finding) => finding.ruleId === DEPENDENCY_RULE_ID && finding.severity === severity).length
+  const penalty = Math.min(60, packages('critical') * 20) + Math.min(20, packages('warning') * 3)
+  if (penalty === 0) return scores
+  const next = { ...scores, security: clamp(scores.security - penalty) }
+  return { ...next, overall: overallScore(next) }
 }

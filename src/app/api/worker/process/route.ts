@@ -3,17 +3,12 @@ import { prisma } from '@/lib/prisma'
 import { env } from '@/lib/env'
 import { isAuthorizedCronRequest } from '@/lib/cron-auth'
 import { reportError } from '@/lib/rollbar'
-import {
-  classifyAnalysisError,
-  pickNextQueuedAnalysis,
-  processRepositoryAnalysis,
-} from '@/server/services/analysis-runner'
+import { QUEUE_BUDGET_MS, drainAnalysisQueue } from '@/server/services/analysis-queue'
 import { runDueScheduledScans } from '@/server/services/scheduled-scans'
 
 export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
-const MAX_JOBS_PER_RUN = 12
 // A row still in cloning/analyzing after this long was abandoned by a crashed processor.
 const STALE_ANALYSIS_MS = 15 * 60_000
 
@@ -30,7 +25,7 @@ export async function GET(request: Request) {
 
   // Reserve runtime for persistence/cleanup. Each analysis is claimed
   // atomically, so overlapping invocations never double-process.
-  const deadline = Date.now() + 240_000
+  const deadline = Date.now() + QUEUE_BUDGET_MS
 
   await prisma.analysis.updateMany({
     where: {
@@ -55,29 +50,6 @@ export async function GET(request: Request) {
     reportError(error, { stage: 'scheduled-scans' })
   }
 
-  const results: Array<{ status: string; analysisId: string }> = []
-  while (results.length < MAX_JOBS_PER_RUN && Date.now() < deadline - 60_000) {
-    const analysis = await pickNextQueuedAnalysis()
-    if (!analysis) break
-    try {
-      const outcome = await processRepositoryAnalysis(analysis.id, { deadlineMs: deadline })
-      if (outcome.status === 'contended') continue
-      results.push({ status: outcome.status, analysisId: analysis.id })
-    } catch (error) {
-      const { code, message } = classifyAnalysisError(error)
-      console.error(`[cron-worker] analysis ${analysis.id} failed (${code}): ${message}`)
-      // These were previously invisible outside the function log: a repository that
-      // never completes is the failure mode this worker actually has.
-      if (code === 'ANALYSIS_INTERNAL') {
-        reportError(error, {
-          stage: 'analysis',
-          analysisId: analysis.id,
-          projectId: analysis.projectId,
-          code,
-        })
-      }
-      results.push({ status: 'failed', analysisId: analysis.id })
-    }
-  }
+  const results = await drainAnalysisQueue(deadline)
   return NextResponse.json({ status: results.length ? 'processed' : 'idle', results, scheduled })
 }

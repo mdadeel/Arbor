@@ -27,7 +27,7 @@ const sections: LegalSection[] = [
     id: 'accounts',
     heading: 'Accounts and GitHub access',
     paragraphs: [
-      'You sign in with GitHub. You are responsible for your account and for any activity under it. Arbor requests the GitHub scopes described in our Privacy Policy. You must have the right to access any repository you connect, and you must keep your GitHub credentials confidential.',
+      'You sign in with GitHub. You are responsible for your account and for any activity under it. Arbor requests the GitHub permissions described in our Privacy Policy. You must have the right to access any repository you connect, and you must keep your GitHub credentials confidential.',
     ],
   },
   {

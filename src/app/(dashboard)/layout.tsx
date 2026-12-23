@@ -24,8 +24,8 @@ export default async function DashboardLayout({
         <Sidebar user={session.user} projects={projects} className="hidden md:flex" />
         <div className="flex flex-1 flex-col overflow-hidden min-w-0 min-h-0">
           <Header projects={projects} user={session.user} />
-          <main className="flex-1 overflow-y-auto min-h-0 p-4 sm:p-6 lg:p-8 [scrollbar-gutter:stable]">
-            <div className="mx-auto max-w-7xl">{children}</div>
+          <main className="relative flex-1 overflow-y-auto min-h-0 p-4 sm:p-6 lg:p-8 [scrollbar-gutter:stable]">
+            <div className="mx-auto max-w-6xl">{children}</div>
           </main>
         </div>
       </div>

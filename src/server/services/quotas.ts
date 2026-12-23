@@ -7,13 +7,13 @@ const HOUR_MS = 60 * 60 * 1000
 
 /**
  * Shared hourly analysis budget across manual scans and project-creation
- * auto-scans. Counted from durable Analysis rows in the last hour, so no
+ * auto-scans. Pull request checks have their own cap. Counted from durable Analysis rows in the last hour, so no
  * external queue or cache is required.
  */
 export async function consumeAnalysisQuota(userId: string): Promise<void> {
   const since = new Date(Date.now() - HOUR_MS)
   const used = await prisma.analysis.count({
-    where: { createdAt: { gte: since }, project: { userId } },
+    where: { createdAt: { gte: since }, pullRequestNumber: null, project: { userId } },
   })
   if (used >= HOURLY_ANALYSIS_LIMIT) {
     throw new TRPCError({

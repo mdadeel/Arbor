@@ -4,20 +4,20 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-semibold rounded-lg transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 active:scale-[0.98] cursor-pointer',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium rounded-md transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 active:scale-[0.98] cursor-pointer',
   {
     variants: {
       variant: {
         default:
-          'bg-primary text-primary-foreground hover:bg-primary/90 border border-primary/30 shadow-xs hover:border-primary',
+          'bg-primary text-primary-foreground hover:bg-primary/90 border border-primary/30 hover:border-primary',
         brand:
-          'bg-foreground text-background hover:bg-foreground/90 border border-foreground/30 shadow-xs',
+          'bg-foreground text-background hover:bg-foreground/90 border border-foreground/30',
         secondary:
-          'border border-border bg-secondary text-foreground hover:bg-muted hover:border-foreground/30 shadow-xs',
+          'border border-border bg-secondary text-foreground hover:bg-muted hover:border-foreground/30',
         outline:
-          'border border-border bg-card text-foreground hover:bg-muted/80 hover:border-foreground/40 shadow-xs',
+          'border border-border bg-card text-foreground hover:bg-muted/80 hover:border-foreground/40',
         destructive:
-          'bg-destructive/10 text-destructive border border-destructive/30 hover:bg-destructive hover:text-destructive-foreground shadow-xs',
+          'bg-destructive/10 text-destructive border border-destructive/30 hover:bg-destructive hover:text-destructive-foreground',
         ghost: 'hover:bg-muted hover:text-foreground text-muted-foreground',
         link: 'text-primary underline-offset-4 hover:underline',
       },

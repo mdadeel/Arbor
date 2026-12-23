@@ -20,6 +20,7 @@ import { disabledRuleIds, loadArborConfig } from './config'
 import {
   ENV_EXAMPLE_FILES,
   scanSecrets,
+  unsafeCallFindings,
   isSecretScannableFile,
   accessibilityFindings,
   envCheck,
@@ -34,7 +35,7 @@ import type { AnalysisReport, FileComplexityEntry, Finding, ImportGraph } from '
 
 export { AnalysisLimitError } from './walk'
 
-export const ANALYSIS_VERSION = 1
+export const ANALYSIS_VERSION = 3
 
 export interface AnalysisOptions {
   maxFiles: number
@@ -240,6 +241,7 @@ export function runAnalysis(
   const graphNodes = new Set<string>()
   const edges: [string, string][] = []
   const secretFindings: Finding[] = []
+  const unsafeFindings: Finding[] = []
   const a11yFindings: Finding[] = []
   const sourceEnvSet = new Set<string>()
   const tokenTextCache = new Map<string, string | null>()
@@ -325,6 +327,7 @@ export function runAnalysis(
       })
     }
 
+    unsafeFindings.push(...unsafeCallFindings(parsed.unsafeCalls, relativePath))
     components += parsed.components
     hooks += parsed.hooks
     anyTypes += parsed.anyTypes
@@ -473,6 +476,7 @@ export function runAnalysis(
   const findings: Finding[] = [
     // Budgets are applied in finalizeFindings; no rule is truncated before ordering.
     ...secretFindings,
+    ...unsafeFindings,
     ...a11yFindings,
     ...structureFindings(structure),
     ...dependencyFindings({ circularDeps, unusedDeps, deadExports, anyTypes, consoleLogs }),
@@ -581,6 +585,8 @@ export function runAnalysis(
     jsdocCount,
     secrets: secrets.length,
     weakSecrets: weakSecrets.length,
+    injectionRisks: unsafeFindings.filter((finding) => finding.severity === 'critical').length,
+    unsafePatterns: unsafeFindings.filter((finding) => finding.severity !== 'critical').length,
     readmeBytes,
     analyzedFiles: parsedFiles,
     reactFiles,

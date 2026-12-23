@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { computeScores, type ScoreInput } from './score'
+import { applyAdvisories, computeScores, type ScoreInput } from './score'
+import type { Finding } from './types'
 
 /** A clean, fully-measurable TypeScript/React project. */
 const baseline: ScoreInput = {
@@ -22,6 +23,8 @@ const baseline: ScoreInput = {
   jsdocCount: 20,
   secrets: 0,
   weakSecrets: 0,
+  injectionRisks: 0,
+  unsafePatterns: 0,
   missingEnvDocs: 0,
   hasEnvExample: true,
   dsComponentFiles: 12,
@@ -138,5 +141,33 @@ describe('computeScores — bounds', () => {
       if (value == null) continue
       expect(Number.isFinite(value)).toBe(true)
     }
+  })
+})
+
+describe('computeScores — unsafe calls', () => {
+  it('costs far more when request input reaches the call', () => {
+    expect(withInput({ injectionRisks: 1 }).security).toBe(60)
+    expect(withInput({ unsafePatterns: 1 }).security).toBe(95)
+  })
+})
+
+describe('applyAdvisories', () => {
+  const vulnerable = (severity: string, count: number) =>
+    Array.from({ length: count }, () => ({ ruleId: 'dependency-advisory', severity })) as Finding[]
+
+  it('lowers security and overall, and nothing else', () => {
+    const before = withInput({})
+    const after = applyAdvisories(before, [...vulnerable('critical', 2), ...vulnerable('warning', 1)])
+    expect(after.security).toBe(before.security! - 43)
+    expect(after.overall).toBeLessThan(before.overall!)
+    expect({ ...after, security: 0, overall: 0 }).toEqual({ ...before, security: 0, overall: 0 })
+  })
+
+  it('caps the penalty and ignores other findings', () => {
+    const before = withInput({})
+    const all = [...vulnerable('critical', 50), ...vulnerable('warning', 50)]
+    expect(applyAdvisories(before, all).security).toBe(before.security! - 80)
+    const other = [...vulnerable('info', 1), { ruleId: 'dependency-scan-unavailable', severity: 'warning' } as Finding]
+    expect(applyAdvisories(before, other)).toEqual(before)
   })
 })

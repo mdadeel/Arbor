@@ -92,8 +92,8 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
     timeout: { block: env.CLONE_TIMEOUT * 1000 },
     maxConcurrentProcesses: 1,
     // simple-git v4 blocks GIT_* env vars unless explicitly allowlisted.
-    allowEnvironment: ['GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'],
-    unsafe: { allowUnsafeAskPass: true, allowUnsafeConfigEnvCount: true },
+    allowEnvironment: ['GIT_TERMINAL_PROMPT', 'GIT_ASKPASS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1'],
+    unsafe: { allowUnsafeAskPass: true, allowUnsafeConfigEnvCount: true, allowUnsafeCredentialHelper: true },
   }
   // Some hosts (e.g. an IDE terminal) provide GIT_ASKPASS for credential
   // lookup. simple-git replaces the child env, so forward it explicitly.
@@ -102,13 +102,17 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
     HOME: process.env.HOME ?? '',
     ...(process.env.GIT_ASKPASS ? { GIT_ASKPASS: process.env.GIT_ASKPASS } : {}),
     GIT_TERMINAL_PROMPT: '0',
+    // Never fall back to a GitHub login saved on the host: it could expose the operator's repositories.
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'credential.helper',
+    GIT_CONFIG_VALUE_0: '',
   }
   const credentialEnv = opts.token
     ? {
         ...baseGitEnv,
-        GIT_CONFIG_COUNT: '1',
-        GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-        GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${opts.token}`).toString('base64')}`,
+        GIT_CONFIG_COUNT: '2',
+        GIT_CONFIG_KEY_1: 'http.https://github.com/.extraheader',
+        GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${opts.token}`).toString('base64')}`,
       }
     : baseGitEnv
 
@@ -155,5 +159,6 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
 export function repoDirFor(analysisId: string): string {
   const sanitized = analysisId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120)
   if (!sanitized) throw new Error('Invalid analysis id for clone directory.')
-  return path.join(env.CLONE_BASE_DIR, sanitized)
+  // Absolute with drive letter: Git for Windows treats an empty "\\tmp\\x" as not empty.
+  return path.resolve(env.CLONE_BASE_DIR, sanitized)
 }

@@ -71,7 +71,7 @@ describe('compareCompletedAnalyses', () => {
     expect(diff?.resolvedFindings.map((f) => f.id)).toEqual(['f0'])
     expect(prisma.analysis.findFirst).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: { projectId: 'p1', status: 'completed', id: { not: 'a2' }, createdAt: { lt: current.createdAt } },
+        where: { projectId: 'p1', status: 'completed', pullRequestNumber: null, id: { not: 'a2' }, createdAt: { lt: current.createdAt } },
       })
     )
   })

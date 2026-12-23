@@ -1,10 +1,14 @@
+import { TRPCError } from '@trpc/server'
 import { prisma } from '@/lib/prisma'
 import { env } from '@/lib/env'
 import { resolveGitHubToken } from './github'
+import { isAppToken, listInstalledRepositories } from './github-app'
 import { postCommitStatus, type CommitStatusState } from './github-status'
 
 const GITHUB_API = 'https://api.github.com'
 const HOOK_TIMEOUT_MS = 8_000
+/** Per project, so one busy repository cannot starve the others. */
+const HOURLY_PR_CHECK_LIMIT = 30
 const SHA_PATTERN = /^[0-9a-f]{40}$/i
 
 export interface PullRequestWebhookPayload {
@@ -52,7 +56,7 @@ export async function queuePullRequestChecks(payload: PullRequestWebhookPayload)
   }
 
   const projects = await prisma.project.findMany({
-    where: { repoFullName: { equals: repoFullName, mode: 'insensitive' }, status: 'active' },
+    where: { repoFullName: { equals: repoFullName, mode: 'insensitive' }, status: 'active', prChecksEnabled: true },
     select: { id: true, slug: true, userId: true, defaultBranch: true, repoFullName: true },
   })
 
@@ -72,6 +76,24 @@ export async function queuePullRequestChecks(payload: PullRequestWebhookPayload)
       skipped++
       continue
     }
+
+    // Anyone can open a pull request on a public repository, so cap the compute it can use.
+    const recent = await prisma.analysis.count({
+      where: {
+        projectId: project.id,
+        pullRequestNumber: { not: null },
+        createdAt: { gte: new Date(Date.now() - 60 * 60_000) },
+      },
+    })
+    if (recent >= HOURLY_PR_CHECK_LIMIT) {
+      skipped++
+      continue
+    }
+
+    // A newer push replaces checks for older commits that have not started yet.
+    await prisma.analysis.deleteMany({
+      where: { projectId: project.id, pullRequestNumber: number, status: 'queued' },
+    })
 
     const analysis = await prisma.analysis.create({
       data: {
@@ -132,9 +154,8 @@ export async function publishPullRequestStatus(input: PublishPullRequestStatusIn
   }
 }
 
-export interface EnsureWebhookResult {
-  created: boolean
-  url: string
+function webhookError(message: string): TRPCError {
+  return new TRPCError({ code: 'PRECONDITION_FAILED', message })
 }
 
 interface GitHubHook {
@@ -143,18 +164,10 @@ interface GitHubHook {
 }
 
 /**
- * Creates or updates the repository webhook that feeds PR checks. Requires a
- * configured GITHUB_WEBHOOK_SECRET and a token with admin access to the repo.
+ * Creates or updates the repository webhook that feeds PR checks when the server
+ * uses an OAuth App or personal token. Requires admin access to the repository.
  */
-export async function ensureRepositoryWebhook(userId: string, repoFullName: string): Promise<EnsureWebhookResult> {
-  if (!env.GITHUB_WEBHOOK_SECRET) {
-    throw new Error('GITHUB_WEBHOOK_SECRET is not configured on this server.')
-  }
-  const { token } = await resolveGitHubToken(userId)
-  if (!token) {
-    throw new Error('Connect a GitHub account before enabling PR checks.')
-  }
-
+async function ensureRepositoryWebhook(token: string, repoFullName: string): Promise<void> {
   const url = `${appUrl()}/api/github/webhook`
   const repoPath = repoFullName.split('/').map(encodeURIComponent).join('/')
   const controller = new AbortController()
@@ -169,9 +182,9 @@ export async function ensureRepositoryWebhook(userId: string, repoFullName: stri
     if (!listRes.ok) {
       await listRes.body?.cancel().catch(() => {})
       if (listRes.status === 403 || listRes.status === 404) {
-        throw new Error('GitHub denied webhook management (admin access is required for this repository).')
+        throw webhookError('GitHub denied webhook management (admin access is required for this repository).')
       }
-      throw new Error(`GitHub returned HTTP ${listRes.status} while listing webhooks.`)
+      throw webhookError(`GitHub returned HTTP ${listRes.status} while listing webhooks.`)
     }
     const hooks = (await listRes.json()) as GitHubHook[]
     const existing = Array.isArray(hooks) ? hooks.find((hook) => hook.config?.url === url) : undefined
@@ -186,10 +199,10 @@ export async function ensureRepositoryWebhook(userId: string, repoFullName: stri
       })
       if (!updateRes.ok) {
         await updateRes.body?.cancel().catch(() => {})
-        throw new Error(`GitHub returned HTTP ${updateRes.status} while updating the webhook.`)
+        throw webhookError(`GitHub returned HTTP ${updateRes.status} while updating the webhook.`)
       }
       await updateRes.body?.cancel().catch(() => {})
-      return { created: false, url }
+      return
     }
 
     const createRes = await fetch(`${GITHUB_API}/repos/${repoPath}/hooks`, {
@@ -202,13 +215,39 @@ export async function ensureRepositoryWebhook(userId: string, repoFullName: stri
     if (!createRes.ok) {
       await createRes.body?.cancel().catch(() => {})
       if (createRes.status === 403 || createRes.status === 404) {
-        throw new Error('GitHub denied webhook creation (admin access is required for this repository).')
+        throw webhookError('GitHub denied webhook creation (admin access is required for this repository).')
       }
-      throw new Error(`GitHub returned HTTP ${createRes.status} while creating the webhook.`)
+      throw webhookError(`GitHub returned HTTP ${createRes.status} while creating the webhook.`)
     }
     await createRes.body?.cancel().catch(() => {})
-    return { created: true, url }
   } finally {
     clearTimeout(timeoutId)
   }
+}
+
+/** Turns PR checks on or off for one project, first making sure GitHub will send its events. */
+export async function setPullRequestChecks(
+  userId: string,
+  project: { id: string; repoFullName: string },
+  enabled: boolean
+): Promise<void> {
+  if (enabled) {
+    if (!env.GITHUB_WEBHOOK_SECRET) {
+      throw webhookError('GITHUB_WEBHOOK_SECRET is not configured on this server.')
+    }
+    const { token } = await resolveGitHubToken(userId)
+    if (!token) throw webhookError('Connect a GitHub account before enabling PR checks.')
+
+    if (isAppToken(token)) {
+      // The App has one webhook for every repository it is installed on.
+      const repos = await listInstalledRepositories(token)
+      const name = project.repoFullName.toLowerCase()
+      if (!repos?.some((repo) => repo.full_name.toLowerCase() === name)) {
+        throw webhookError(`Give Arbor access to ${project.repoFullName} first: Settings, Connections, Choose repositories.`)
+      }
+    } else {
+      await ensureRepositoryWebhook(token, project.repoFullName)
+    }
+  }
+  await prisma.project.update({ where: { id: project.id }, data: { prChecksEnabled: enabled } })
 }

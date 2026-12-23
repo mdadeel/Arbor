@@ -2,11 +2,14 @@ import { NextResponse } from 'next/server'
 import { env } from '@/lib/env'
 import { verifyGitHubSignature } from '@/lib/github-webhook'
 import { reportError } from '@/lib/rollbar'
+import { kickAnalysisQueue } from '@/server/services/analysis-queue'
 import {
   queuePullRequestChecks,
   type PullRequestWebhookPayload,
 } from '@/server/services/pull-request-checks'
 
+// Queued PR checks are processed after the response (see analysis-queue.ts).
+export const maxDuration = 300
 export const dynamic = 'force-dynamic'
 
 const MAX_BODY_BYTES = 1024 * 1024
@@ -55,6 +58,7 @@ export async function POST(request: Request) {
 
   try {
     const result = await queuePullRequestChecks(payload)
+    if (result.queued > 0) kickAnalysisQueue()
     return NextResponse.json({ ok: true, ...result }, { status: 202 })
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Invalid pull_request')) {

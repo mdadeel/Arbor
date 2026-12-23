@@ -29,9 +29,7 @@ export function Sparkline({ values, width = 96, height = 26, label }: SparklineP
     return <span className="text-xs text-muted-foreground">—</span>
   }
 
-  const last = values[values.length - 1]
   const lastPoint = points.split(' ').at(-1)?.split(',') ?? []
-  const tone = last >= 80 ? 'text-emerald-400' : last >= 60 ? 'text-amber-400' : 'text-red-400'
 
   return (
     <svg
@@ -39,8 +37,8 @@ export function Sparkline({ values, width = 96, height = 26, label }: SparklineP
       height={height}
       viewBox={`0 0 ${width} ${height}`}
       role="img"
-      aria-label={label ?? `Health score trend: ${values.join(' → ')}`}
-      className={tone}
+      aria-label={label ?? `Score trend: ${values.join(', ')}`}
+      className="text-label-secondary"
     >
       <polyline
         points={points}

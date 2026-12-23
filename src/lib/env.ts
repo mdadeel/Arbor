@@ -8,6 +8,8 @@ export const env = createEnv({
     GITHUB_CLIENT_ID: z.string().default(''),
     GITHUB_CLIENT_SECRET: z.string().default(''),
     GITHUB_WEBHOOK_SECRET: z.string().default(''),
+    // Set when the client id and secret belong to a GitHub App; empty means an OAuth App.
+    GITHUB_APP_SLUG: z.string().default(''),
     ENCRYPTION_SECRET: z.string().min(1),
     // Optional key rotation settings. Leave unset for existing single-key deployments.
     ENCRYPTION_KEY_ID: z.string().regex(/^[a-zA-Z0-9_-]+$/).default('v1'),

@@ -3,6 +3,7 @@ import GitHubProvider from 'next-auth/providers/github'
 import { env } from '@/lib/env'
 import { encrypt } from '@/lib/crypto'
 import { prisma } from '@/lib/prisma'
+import { isAppToken } from '@/server/services/github-app'
 
 export const authOptions: NextAuthOptions = {
   secret: env.NEXTAUTH_SECRET,
@@ -13,7 +14,8 @@ export const authOptions: NextAuthOptions = {
     GitHubProvider({
       clientId: env.GITHUB_CLIENT_ID,
       clientSecret: env.GITHUB_CLIENT_SECRET,
-      authorization: { params: { scope: 'read:user user:email repo' } },
+      // A GitHub App ignores scopes: its registration and the user's installation decide access.
+      ...(env.GITHUB_APP_SLUG ? {} : { authorization: { params: { scope: 'read:user user:email repo' } } }),
     }),
   ],
   callbacks: {
@@ -31,22 +33,15 @@ export const authOptions: NextAuthOptions = {
         const githubUsername = String(githubProfile.login ?? user.name ?? '')
         const email = user.email ?? `${githubUsername}@users.noreply.github.com`
 
-        let encryptedToken: string | undefined
-        if (account.access_token) {
-          try {
-            encryptedToken = encrypt(account.access_token)
-          } catch (encErr) {
-            console.warn('[NextAuth:signIn] Warning: Failed to encrypt GitHub access token:', encErr)
-          }
-        }
+        if (!account.access_token) return '/login?error=Callback'
 
         const data = {
           email,
           name: user.name ?? githubUsername,
           avatarUrl: user.image,
           githubUsername,
-          githubAccessToken: encryptedToken,
-          tokenScope: account.scope,
+          // Tokens live on GitHubAccount only; a second copy would go stale when one is renewed.
+          githubAccessToken: null,
         }
 
         // Match strictly by immutable githubId to prevent email-based account takeover.
@@ -76,34 +71,20 @@ export const authOptions: NextAuthOptions = {
           })
         }
 
-        if (encryptedToken && githubUsername && dbUser?.id) {
-          await prisma.gitHubAccount.upsert({
-            where: {
-              userId_username: {
-                userId: dbUser.id,
-                username: githubUsername,
-              },
-            },
-            update: {
-              accessToken: encryptedToken,
-              tokenType: 'oauth',
-              avatarUrl: user.image,
-              scope: account.scope,
-            },
-            create: {
-              userId: dbUser.id,
-              username: githubUsername,
-              accountName: 'Primary (OAuth)',
-              accessToken: encryptedToken,
-              tokenType: 'oauth',
-              avatarUrl: user.image,
-              scope: account.scope,
-              isDefault: true,
-            },
-          }).catch((accErr) => {
-            console.warn('[NextAuth:signIn] Non-fatal error creating gitHubAccount record:', accErr)
-          })
+        const connection = {
+          accountName: isAppToken(account.access_token) ? 'GitHub App' : 'Primary (OAuth)',
+          accessToken: encrypt(account.access_token),
+          refreshToken: account.refresh_token ? encrypt(account.refresh_token) : null,
+          tokenExpiresAt: account.expires_at ? new Date(account.expires_at * 1000) : null,
+          tokenType: isAppToken(account.access_token) ? 'app' : 'oauth',
+          avatarUrl: user.image,
+          scope: account.scope || null,
         }
+        await prisma.gitHubAccount.upsert({
+          where: { userId_username: { userId: dbUser.id, username: githubUsername } },
+          update: connection,
+          create: { ...connection, userId: dbUser.id, username: githubUsername, isDefault: true },
+        })
 
         return true
       } catch (err) {

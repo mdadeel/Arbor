@@ -8,6 +8,7 @@ import {
   setDefaultGitHubAccount,
   checkAccountHealth,
 } from '@/server/services/github'
+import { appInstallUrl } from '@/server/services/github-app'
 import { prisma } from '@/lib/prisma'
 
 export const githubRouter = router({
@@ -83,8 +84,6 @@ export const githubRouter = router({
       return listUserRepos(ctx.session.user.id, input?.accountId)
     }),
 
-  connectUrl: protectedProcedure
-    .input(z.object({ redirectTo: z.string().optional() }).optional())
-    .query(() => ({ configured: true })),
+  installUrl: protectedProcedure.query(() => appInstallUrl()),
 })
 

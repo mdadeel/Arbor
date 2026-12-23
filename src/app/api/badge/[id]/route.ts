@@ -24,7 +24,7 @@ export async function GET(
   let found = false
   try {
     const analysis = await prisma.analysis.findFirst({
-      where: { projectId: id, status: 'completed' },
+      where: { projectId: id, status: 'completed', pullRequestNumber: null },
       orderBy: { createdAt: 'desc' },
       select: { overallScore: true },
     })

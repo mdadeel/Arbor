@@ -60,6 +60,26 @@ const CATEGORY_GUIDANCE: Record<FindingCategory, Guidance> = {
 }
 
 const FINDING_GUIDANCE: Record<string, Partial<Guidance>> = {
+  'unsafe-eval': {
+    explanation: 'Arbor found eval or new Function called with a value that is not a constant. It marks the finding critical when request data appears directly in the call. It does not trace values through variables.',
+    impact: 'Anyone who controls the value can run code with the permissions of the application.',
+    recommendation: 'Replace it with a parser or an explicit lookup: Number() for numbers, JSON.parse for data, a map of allowed functions for behavior.',
+  },
+  'unsafe-shell': {
+    explanation: 'Arbor found exec or execSync called with a command built from a template or concatenation. It does not trace where each value comes from.',
+    impact: 'A value containing shell characters can run other commands on the server.',
+    recommendation: 'Use execFile or spawn with an argument array and no shell, and validate each argument.',
+  },
+  'unsafe-sql': {
+    explanation: 'Arbor found SQL text built from a template or concatenation and passed to a query method. Tagged templates that bind parameters are not reported.',
+    impact: 'A crafted value can read, change, or delete data the query was not meant to reach.',
+    recommendation: 'Pass values as bound parameters. For table or column names, choose from a fixed list.',
+  },
+  'tls-unverified': {
+    explanation: 'Arbor found rejectUnauthorized set to false in an options object.',
+    impact: 'Someone on the network path can impersonate the server and read or change the traffic.',
+    recommendation: 'Remove the option. For a private certificate authority, pass its certificate in the ca option.',
+  },
   'unused-deps': {
     explanation: 'No exact package import or recognized script reference was found in the parsed files. Dynamic loading, generated code, plugins, or workspace tooling may still use it.',
     impact: 'A confirmed unused dependency can increase install time, attack surface, and maintenance overhead.',
@@ -128,14 +148,15 @@ const FINDING_GUIDANCE: Record<string, Partial<Guidance>> = {
   },
 }
 
+export function ruleGuidance(category: FindingCategory, ruleId: string): Guidance {
+  return { ...CATEGORY_GUIDANCE[category], ...FINDING_GUIDANCE[ruleId] }
+}
+
 export function enrichFinding(finding: Finding): Finding {
-  const categoryGuidance = CATEGORY_GUIDANCE[finding.category]
-  const specificGuidance = FINDING_GUIDANCE[finding.ruleId ?? finding.id] ?? {}
   const evidence = finding.evidence ?? (finding.file ? [`${finding.file}${finding.line ? `:${finding.line}` : ''}`] : undefined)
 
   return {
-    ...categoryGuidance,
-    ...specificGuidance,
+    ...ruleGuidance(finding.category, finding.ruleId ?? finding.id),
     ...finding,
     evidence,
   }

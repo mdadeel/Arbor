@@ -25,7 +25,7 @@ describe('SuppressedFindings', () => {
       />
     )
 
-    expect(screen.getByText('Suppressed findings (2)')).toBeDefined()
+    expect(screen.getByText('Suppressed findings').nextElementSibling?.textContent).toBe('2')
     expect(screen.getByText('All files')).toBeDefined()
     expect(screen.getByText('src/demo.tsx')).toBeDefined()
     expect(screen.getByText('fixture')).toBeDefined()

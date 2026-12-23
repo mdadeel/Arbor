@@ -6,7 +6,8 @@ import { trpc } from '@/lib/trpc'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Notice } from '@/components/ui/notice'
+import { Disclosure, Section } from '@/components/ui/section'
 import {
   AI_MODELS,
   AI_PROVIDERS,
@@ -42,7 +43,7 @@ export function AiSettings() {
   })
   const testConnection = trpc.ai.testConnection.useMutation({
     onSuccess: (data) => {
-      setFeedback({ kind: 'ok', text: `Connection works (${data.provider} · ${data.model}).` })
+      setFeedback({ kind: 'ok', text: `Connection works (${data.provider}, ${data.model}).` })
     },
     onError: (error) => setFeedback({ kind: 'error', text: error.message }),
   })
@@ -72,25 +73,11 @@ export function AiSettings() {
   }
 
   return (
-    <Card className="border-border">
-      <CardHeader className="pb-4">
-        <CardTitle className="text-sm font-semibold flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
-          AI Advisor (Bring Your Own Key)
-        </CardTitle>
-        <CardDescription className="text-xs leading-relaxed">
-          Add an OpenAI or Anthropic API key to request optional fix suggestions and an action plan. The AI advisor is
-          advisory only: AI output never changes scores, findings, or exports.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <p className="rounded-lg border border-border/70 bg-background/50 p-3 text-xs leading-relaxed text-muted-foreground">
-          When you ask for a suggestion, Arbor sends only finding metadata (rule, category, severity, title, detail,
-          file, recommendation) or the report summary (scores, selected metrics, top finding metadata) to your selected
-          provider. No source code or evidence values are sent. Keys are encrypted at rest and are write-only in this
-          interface. Responses are cached with the report.
-        </p>
-
+    <Section
+      title="AI provider"
+      description="Add your own OpenAI or Anthropic key to get fix suggestions and an action plan. AI never changes scores, findings, or exports."
+    >
+      <div className="max-w-2xl space-y-4">
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -148,18 +135,7 @@ export function AiSettings() {
             </p>
           </div>
 
-          {feedback && (
-            <p
-              role={feedback.kind === 'error' ? 'alert' : 'status'}
-              className={
-                feedback.kind === 'error'
-                  ? 'rounded-lg border border-red-500/30 bg-red-500/5 p-2.5 text-xs text-red-600 dark:text-red-300'
-                  : 'rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-2.5 text-xs text-emerald-600 dark:text-emerald-300'
-              }
-            >
-              {feedback.text}
-            </p>
-          )}
+          {feedback && <Notice tone={feedback.kind === 'error' ? 'error' : 'info'}>{feedback.text}</Notice>}
 
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" size="sm" disabled={saveSettings.isPending} className="h-8 gap-1.5 text-xs">
@@ -198,7 +174,14 @@ export function AiSettings() {
             )}
           </div>
         </form>
-      </CardContent>
-    </Card>
+        <Disclosure title="What Arbor sends to the provider">
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Only when you ask, and only the finding (rule, category, severity, title, detail, file, recommendation) or the
+            report summary (scores, some metrics, top findings). Never source code or matched secret values. Your key is
+            stored encrypted and cannot be read back here. Answers are saved with the report.
+          </p>
+        </Disclosure>
+      </div>
+    </Section>
   )
 }

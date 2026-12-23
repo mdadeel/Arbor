@@ -9,8 +9,6 @@ import { CommandMenu, CommandProject } from '@/components/dashboard/command-menu
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Sidebar } from '@/components/dashboard/sidebar'
 import { ThemeToggle } from '@/components/dashboard/theme-toggle'
-import { Logo } from '@/components/ui/logo'
-import { cn } from '@/lib/utils'
 
 interface HeaderProps {
   projects?: CommandProject[]
@@ -27,15 +25,18 @@ export function Header({ projects = [], user }: HeaderProps) {
   const [commandOpen, setCommandOpen] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
 
-  // Derive breadcrumb segments
-  const segments = pathname.split('/').filter(Boolean)
-  const isDashboard = pathname === '/dashboard' || segments.length === 0
+  const [section = 'dashboard', projectSlug] = pathname.split('/').filter(Boolean)
+  const pageName = !projectSlug
+    ? section.charAt(0).toUpperCase() + section.slice(1)
+    : projectSlug === 'new'
+      ? 'Add project'
+      : (projects.find((project) => project.slug === projectSlug)?.name ?? projectSlug)
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between border-b border-border bg-background/95 backdrop-blur px-3 sm:px-6 gap-3 sm:gap-6 select-none">
+      <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between border-b border-border bg-background px-3 sm:px-6 gap-3 select-none">
         {/* Left: Mobile hamburger & Dynamic Breadcrumbs */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           {user && (
             <Button
               variant="ghost"
@@ -48,70 +49,34 @@ export function Header({ projects = [], user }: HeaderProps) {
             </Button>
           )}
 
-          {/* Dynamic Breadcrumbs */}
-          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-label-secondary truncate">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 transition-colors hover:text-label-primary font-medium cursor-pointer"
-            >
-              <Logo size="xs" />
-              <span className="font-semibold text-label-primary">Arbor</span>
-            </Link>
-
-            {!isDashboard && (
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-label-secondary">
+            {projectSlug ? (
               <>
-                <ChevronRight className="h-3.5 w-3.5 text-label-quaternary shrink-0" />
-                {segments[0] === 'projects' && (
-                  <Link
-                    href="/projects"
-                    className={cn(
-                      'transition-colors cursor-pointer',
-                      segments.length === 1 ? 'text-label-primary font-semibold' : 'hover:text-label-primary'
-                    )}
-                  >
-                    Projects
-                  </Link>
-                )}
-                {segments[0] === 'projects' && segments[1] && segments[1] !== 'new' && (
-                  <>
-                    <ChevronRight className="h-3.5 w-3.5 text-label-quaternary shrink-0" />
-                    <span className="font-mono font-semibold text-label-primary truncate max-w-[120px] sm:max-w-[180px]">
-                      {segments[1]}
-                    </span>
-                  </>
-                )}
-                {segments[0] === 'settings' && (
-                  <span className="font-semibold text-label-primary">Settings</span>
-                )}
+                <Link href="/projects" className="hidden transition-colors hover:text-label-primary sm:inline">
+                  Projects
+                </Link>
+                <ChevronRight className="hidden size-3.5 shrink-0 text-label-quaternary sm:inline" aria-hidden="true" />
+                <span className="truncate text-label-primary">{pageName}</span>
               </>
-            )}
-
-            {isDashboard && (
-              <>
-                <ChevronRight className="h-3.5 w-3.5 text-label-quaternary shrink-0" />
-                <span className="font-semibold text-label-primary">Dashboard</span>
-              </>
+            ) : (
+              <span className="text-label-primary">{pageName}</span>
             )}
           </nav>
         </div>
 
-        {/* Center: Search Command Trigger */}
-        <div className="flex flex-1 items-center justify-center max-w-xs sm:max-w-sm md:max-w-md mx-auto">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setCommandOpen(true)}
-            className="h-8 w-full justify-between rounded-lg border border-border/80 bg-muted/60 px-3 text-xs text-label-secondary hover:bg-muted hover:border-border-strong hover:text-label-primary transition-all duration-150 cursor-pointer"
-          >
-            <div className="flex items-center gap-2 truncate">
-              <Search className="h-3.5 w-3.5 shrink-0 text-label-tertiary" />
-              <span className="truncate">Jump to a project...</span>
-            </div>
-            <kbd className="pointer-events-none hidden rounded border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-label-tertiary sm:inline-block shrink-0">
-              ⌘K
-            </kbd>
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setCommandOpen(true)}
+          aria-label="Jump to a project"
+          className="w-8 px-0 font-normal text-label-secondary sm:w-64 sm:justify-between sm:px-3"
+        >
+          <span className="flex items-center gap-2">
+            <Search aria-hidden="true" />
+            <span className="hidden sm:inline">Jump to a project…</span>
+          </span>
+          <kbd className="hidden font-sans text-xs text-label-tertiary sm:inline">Ctrl K</kbd>
+        </Button>
 
         {/* Right: Actions (ThemeToggle + Settings Icon) */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

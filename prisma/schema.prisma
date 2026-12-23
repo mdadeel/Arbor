@@ -75,7 +75,10 @@ model Project {
   nextScanAt          DateTime?
   lastScheduledScanAt DateTime?
 
-  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Pull request webhooks are ignored until the owner turns checks on.
+  prChecksEnabled Boolean @default(false)
+
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   analyses     Analysis[]
   suppressions FindingSuppression[]
 
@@ -88,18 +91,21 @@ model Project {
 }
 
 model GitHubAccount {
-  id          String   @id @default(cuid())
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  username    String
-  accountName String?
-  accessToken String
-  tokenType   String   @default("oauth")
-  avatarUrl   String?
-  scope       String?
-  isDefault   Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String    @id @default(cuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  username       String
+  accountName    String?
+  accessToken    String
+  // Set for GitHub App tokens, which expire; the refresh token is encrypted and single use.
+  refreshToken   String?
+  tokenExpiresAt DateTime?
+  tokenType      String    @default("oauth")
+  avatarUrl      String?
+  scope          String?
+  isDefault      Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@unique([userId, username])
   @@index([userId])
@@ -118,7 +124,7 @@ model Analysis {
   branch        String
 
   // Pull-request checks: PR number + requested head SHA (used for dedupe/status)
-  pullRequestNumber Int?
+  pullRequestNumber  Int?
   requestedCommitSha String?
 
   // Scores (0-100, null until completed)
@@ -163,11 +169,11 @@ model Analysis {
 }
 
 model FindingSuppression {
-  id        String   @id @default(cuid())
+  id        String  @id @default(cuid())
   projectId String
   ruleId    String
   // Empty string means the rule is suppressed across the whole project.
-  file      String   @default("")
+  file      String  @default("")
   reason    String?
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)

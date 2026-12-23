@@ -1,11 +1,12 @@
 'use client'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { StatusBadge } from './status-badge'
-import { ScoreBadge } from './score-badge'
-import { Check, Eye } from 'lucide-react'
+import { LocalTime } from '@/components/ui/local-time'
+import { Section } from '@/components/ui/section'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ScoreBadge } from '@/components/dashboard/score-badge'
+import { ScoreTrend } from '@/components/dashboard/score-trend'
+import { StatusBadge } from '@/components/dashboard/status-badge'
 
 export type HistoryRun = {
   id: string
@@ -26,120 +27,81 @@ interface AnalysisHistoryProps {
   onSelectAnalysis?: (analysisId: string) => void
 }
 
-export function AnalysisHistory({
-  analyses,
-  totalCount,
-  selectedAnalysisId,
-  onSelectAnalysis,
-}: AnalysisHistoryProps) {
-  const displayTotal = totalCount ?? analyses.length
+export function AnalysisHistory({ analyses, totalCount, selectedAnalysisId, onSelectAnalysis }: AnalysisHistoryProps) {
+  const trend = analyses
+    .flatMap(({ id, status, overallScore, createdAt }) =>
+      status === 'completed' && overallScore != null ? [{ id, score: overallScore, createdAt }] : []
+    )
+    .reverse()
+  const hidden = (totalCount ?? analyses.length) - analyses.length
+
   return (
-    <Card className="border-border">
-      <CardHeader className="border-b border-border/80 px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <CardTitle className="text-sm">Recent analysis runs</CardTitle>
-            <CardDescription className="text-xs">
-              Showing {analyses.length} of {displayTotal} total runs.
-              {onSelectAnalysis ? ' You can select completed snapshots to view their audit details.' : ''}
-            </CardDescription>
-          </div>
-          {analyses.length < displayTotal && (
-            <span className="font-mono text-[11px] text-muted-foreground">
-              History capped at latest {analyses.length}
-            </span>
-          )}
-        </div>
-      </CardHeader>
-      <CardContent className="overflow-x-auto p-0">
+    <div className="space-y-10">
+      {trend.length > 1 && (
+        <Section title="Overall score over time" description="One point per scan. Select one to open its report.">
+          <ScoreTrend points={trend} selectedId={selectedAnalysisId} onSelect={onSelectAnalysis} />
+        </Section>
+      )}
+      <Section title="Scans" description={hidden > 0 ? `The latest ${analyses.length}. ${hidden} older ones are not listed.` : undefined}>
         {analyses.length === 0 ? (
-          <p className="p-8 text-center text-xs text-muted-foreground">
-            No analysis runs recorded for this project yet.
-          </p>
+          <p className="text-sm text-muted-foreground">No scans yet.</p>
         ) : (
-          <table className="w-full text-left text-xs">
-            <caption className="sr-only">
-              Recent scans, their status, score, branch, duration, and actions
-            </caption>
-            <thead className="border-b border-border text-muted-foreground">
-              <tr>
-                {['Requested', 'Status', 'Score', 'Branch / commit', 'Duration', 'Details', 'Action'].map(
-                  (label) => (
-                    <th
-                      scope="col"
-                      key={label}
-                      className="whitespace-nowrap px-4 py-2.5 font-medium"
-                    >
-                      {label}
-                    </th>
-                  )
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
+          <Table>
+            <caption className="sr-only">Scans with their score, commit and duration</caption>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>Started</TableHead>
+                <TableHead>Result</TableHead>
+                <TableHead className="hidden sm:table-cell">Commit</TableHead>
+                <TableHead className="hidden text-right sm:table-cell">Duration</TableHead>
+                <TableHead>
+                  <span className="sr-only">Report</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {analyses.map((run) => {
-                const isSelected = selectedAnalysisId === run.id
-                const isCompleted = run.status === 'completed'
+                const selected = selectedAnalysisId === run.id
                 return (
-                  <tr
-                    key={run.id}
-                    className={isSelected ? 'bg-primary/5 transition-colors' : 'transition-colors hover:bg-muted/30'}
-                  >
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <span className="font-medium text-foreground">
-                        {new Date(run.createdAt).toLocaleString()}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge status={run.status} showSpinner={run.status !== 'queued'} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <ScoreBadge score={run.overallScore} size="sm" />
-                    </td>
-                    <td className="px-4 py-3 font-mono">
-                      <span className="font-semibold text-foreground">{run.branch}</span>
-                      <span className="block text-muted-foreground">
-                        {run.commitSha ? run.commitSha.slice(0, 7) : 'Not started'}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-mono">
-                      {run.durationMs != null ? `${Math.round(run.durationMs / 1000)}s` : '—'}
-                    </td>
-                    <td className="min-w-44 max-w-xs break-words px-4 py-3 text-muted-foreground">
-                      {run.errorMessage ??
-                        (run.status === 'queued'
-                          ? 'Waiting in queue'
-                          : run.status === 'cloning'
-                          ? 'Preparing repository'
-                          : run.status === 'analyzing'
-                          ? 'Inspecting codebase'
-                          : '—')}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3">
-                      {isSelected ? (
-                        <Badge variant="outline" className="gap-1 border-primary/40 bg-primary/10 text-primary text-[10px]">
-                          <Check className="size-3" /> Viewing
-                        </Badge>
-                      ) : isCompleted && onSelectAnalysis ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onSelectAnalysis(run.id)}
-                          className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          <Eye className="size-3" /> View
-                        </Button>
-                      ) : (
-                        <span className="text-muted-foreground/60">—</span>
+                  <TableRow key={run.id} data-state={selected ? 'selected' : undefined}>
+                    <TableCell className="whitespace-nowrap">
+                      <LocalTime value={run.createdAt} ago />
+                    </TableCell>
+                    <TableCell>
+                      {run.status === 'completed' ? <ScoreBadge score={run.overallScore} /> : <StatusBadge status={run.status} />}
+                      {run.errorMessage && (
+                        <p className="line-clamp-2 max-w-md text-xs text-muted-foreground" title={run.errorMessage}>
+                          {/* Drops the runner's machine code, such as "GITHUB_AUTH: ". */}
+                          {run.errorMessage.replace(/^[A-Z_]+: /, '')}
+                        </p>
                       )}
-                    </td>
-                  </tr>
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell">
+                      {run.branch}{' '}
+                      {run.commitSha && <span className="font-mono text-xs text-muted-foreground">{run.commitSha.slice(0, 7)}</span>}
+                    </TableCell>
+                    <TableCell className="hidden text-right tabular-nums text-muted-foreground sm:table-cell">
+                      {run.durationMs != null ? `${Math.round(run.durationMs / 1000)} s` : '—'}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {selected ? (
+                        <span className="px-3.5 text-xs text-muted-foreground">Open now</span>
+                      ) : (
+                        run.status === 'completed' &&
+                        onSelectAnalysis && (
+                          <Button variant="ghost" size="sm" onClick={() => onSelectAnalysis(run.id)}>
+                            Open report
+                          </Button>
+                        )
+                      )}
+                    </TableCell>
+                  </TableRow>
                 )
               })}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         )}
-      </CardContent>
-    </Card>
+      </Section>
+    </div>
   )
 }

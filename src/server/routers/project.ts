@@ -6,7 +6,9 @@ import { prisma } from '@/lib/prisma'
 import { env } from '@/lib/env'
 import { normalizeGitHubRepoUrl } from '@/lib/github-repo'
 import { SCAN_CADENCES, nextScanRun } from '@/lib/workflow'
-import { ensureRepositoryWebhook } from '@/server/services/pull-request-checks'
+import { setPullRequestChecks } from '@/server/services/pull-request-checks'
+import { kickAnalysisQueue } from '@/server/services/analysis-queue'
+import { getSecurityOverview } from '@/server/services/security-overview'
 import { consumeAnalysisQuota } from '@/server/services/quotas'
 import {
   createProject,
@@ -41,8 +43,14 @@ export const projectRouter = router({
     const repoFullName = input.repoFullName.trim()
     const existing = await prisma.project.findUnique({
       where: { userId_repoFullName: { userId, repoFullName } },
-      select: { id: true },
+      select: { id: true, status: true },
     })
+    if (existing?.status === 'archived') {
+      throw new TRPCError({
+        code: 'CONFLICT',
+        message: 'This repository is archived. Restore it from the Projects page to keep its history.',
+      })
+    }
     if (existing) {
       throw new TRPCError({
         code: 'CONFLICT',
@@ -67,6 +75,7 @@ export const projectRouter = router({
     await prisma.analysis.create({
       data: { projectId: project.id, branch: input.defaultBranch, status: 'queued' },
     })
+    kickAnalysisQueue()
     return project
   }),
 
@@ -84,9 +93,26 @@ export const projectRouter = router({
         durationMs: true,
         commitSha: true,
         overallScore: true,
+        pullRequestNumber: true,
         project: { select: { name: true, slug: true, repoFullName: true } },
       },
     })
+  }),
+
+  securityOverview: protectedProcedure.query(({ ctx }) => getSecurityOverview(ctx.session.user.id)),
+
+  /** Small enough to poll: the full report is only refetched when the status changes. */
+  scanStatus: protectedProcedure.input(z.object({ slug: z.string() })).query(async ({ ctx, input }) => {
+    const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+    const scan = await prisma.analysis.findFirst({
+      where: { projectId: project.id, pullRequestNumber: null },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, status: true, startedAt: true, commitSha: true, metrics: true },
+    })
+    if (!scan) return null
+    const { metrics, ...status } = scan
+    const progress = (metrics as { progress?: { step?: string } } | null)?.progress
+    return { ...status, metrics: progress ? { progress } : null }
   }),
 
   bySlug: protectedProcedure
@@ -118,11 +144,11 @@ export const projectRouter = router({
       })
     }),
 
-  enablePrChecks: protectedProcedure
-    .input(z.object({ slug: z.string() }))
+  setPrChecks: protectedProcedure
+    .input(z.object({ slug: z.string(), enabled: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
       const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
-      return ensureRepositoryWebhook(ctx.session.user.id, project.repoFullName)
+      await setPullRequestChecks(ctx.session.user.id, project, input.enabled)
     }),
 
   update: protectedProcedure
@@ -145,8 +171,32 @@ export const projectRouter = router({
       const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
       return prisma.project.update({
         where: { id: project.id },
-        data: { status: 'archived' },
+        data: { status: 'archived', scanEnabled: false, nextScanAt: null },
       })
+    }),
+
+  archived: protectedProcedure.query(({ ctx }) =>
+    prisma.project.findMany({
+      where: { userId: ctx.session.user.id, status: 'archived' },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, slug: true, name: true, repoFullName: true },
+    })
+  ),
+
+  restore: protectedProcedure.input(z.object({ slug: z.string() })).mutation(async ({ ctx, input }) => {
+    const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+    return prisma.project.update({ where: { id: project.id }, data: { status: 'active' }, select: { slug: true } })
+  }),
+
+  /** Permanent: cascades to every report, suppression, and share link. */
+  remove: protectedProcedure
+    .input(z.object({ slug: z.string(), confirmRepo: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const project = await requireAccessibleProject(ctx.session.user.id, input.slug)
+      if (input.confirmRepo !== project.repoFullName) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'The repository name does not match.' })
+      }
+      await prisma.project.delete({ where: { id: project.id } })
     }),
 
   analyze: protectedProcedure
@@ -155,8 +205,12 @@ export const projectRouter = router({
       const userId = ctx.session.user.id
       const project = await requireAccessibleProject(userId, input.slug)
 
+      if (project.status === 'archived') {
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'Restore this project before scanning it again.' })
+      }
+
       const existingRunning = await prisma.analysis.findFirst({
-        where: { projectId: project.id, status: { in: [...RUNNING_STATUSES] } },
+        where: { projectId: project.id, pullRequestNumber: null, status: { in: [...RUNNING_STATUSES] } },
         select: { id: true },
       })
       if (existingRunning) {
@@ -166,9 +220,9 @@ export const projectRouter = router({
       await consumeAnalysisQuota(userId)
 
       try {
-        return await prisma.$transaction(async (tx) => {
+        const analysis = await prisma.$transaction(async (tx) => {
           const runningInTx = await tx.analysis.findFirst({
-            where: { projectId: project.id, status: { in: [...RUNNING_STATUSES] } },
+            where: { projectId: project.id, pullRequestNumber: null, status: { in: [...RUNNING_STATUSES] } },
             select: { id: true },
           })
           if (runningInTx) {
@@ -178,6 +232,8 @@ export const projectRouter = router({
             data: { projectId: project.id, branch: project.defaultBranch, status: 'queued' },
           })
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+        kickAnalysisQueue()
+        return analysis
       } catch (error) {
         if (error instanceof TRPCError) throw error
         if ((error as { code?: string })?.code === 'P2034') {
@@ -237,6 +293,7 @@ export const projectRouter = router({
           id: true,
           status: true,
           branch: true,
+          pullRequestNumber: true,
           commitSha: true,
           overallScore: true,
           architectureScore: true,

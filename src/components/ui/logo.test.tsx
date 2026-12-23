@@ -14,7 +14,6 @@ describe('Logo Component', () => {
   it('renders wordmark when showWordmark is true', () => {
     render(<Logo showWordmark={true} />)
     expect(screen.getByText('Arbor')).toBeDefined()
-    expect(screen.getByText('DEV')).toBeDefined()
   })
 
   it('applies correct size classes', () => {

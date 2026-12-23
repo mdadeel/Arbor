@@ -4,72 +4,38 @@
 
 @layer base {
   :root {
-    /* macOS 26/27 (Tahoe / Liquid Glass & Apple HIG) Light Palette */
-    --background: 240 11% 96%; /* #f5f5f7 macOS Window Ground */
-    --foreground: 240 6% 12%; /* #1d1d1f Apple Primary Label */
-    --card: 0 0% 100%; /* #ffffff Control Surface */
-    --card-foreground: 240 6% 12%;
+    /* Ink on paper, one pine accent. Amber and red are reserved for things that need someone. */
+    --background: 150 8% 97%; /* #f7f8f7 paper */
+    --foreground: 150 14% 11%; /* #18201c ink */
+    --card: 0 0% 100%;
+    --card-foreground: 150 14% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 240 6% 12%;
-    --primary: 211 100% 50%; /* #007aff Apple System Blue */
-    --primary-foreground: 0 0% 100%; /* #ffffff */
-    --secondary: 240 7% 93%; /* #ececee Grouped Well */
-    --secondary-foreground: 240 6% 12%;
-    --muted: 240 7% 93%;
-    --muted-foreground: 240 4% 35%; /* #55555c Secondary Label (>=6.5:1) */
-    --accent: 211 100% 50%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 4 90% 58%; /* #ff3b30 Apple System Red */
+    --popover-foreground: 150 14% 11%;
+    --primary: 153 60% 25%; /* #1a6644 pine */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 150 7% 93%;
+    --secondary-foreground: 150 14% 11%;
+    --muted: 150 7% 93%;
+    --muted-foreground: 150 5% 35%; /* 6.5:1 on paper */
+    --accent: 150 8% 91%; /* menu and row highlight, not a brand colour */
+    --accent-foreground: 150 14% 11%;
+    --destructive: 4 72% 46%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 6% 86%; /* #d9d9de */
-    --border-strong: 240 5% 68%; /* #ababb2 */
-    --input: 240 6% 86%;
-    --ring: 211 100% 50%;
-    --radius: 0.625rem;
+    --border: 150 6% 86%;
+    --border-strong: 150 5% 66%;
+    --input: 150 6% 82%;
+    --ring: 153 60% 30%;
+    --radius: 0.5rem;
 
-    /* macOS 27 Semantic Label & Separator Hierarchy (Light) */
-    --label-primary: 240 6% 12%; /* #1d1d1f Titles, Primary Values */
-    --label-secondary: 240 4% 33%; /* #515157 Subtitles, Descriptions, Headers */
-    --label-tertiary: 240 3% 44%; /* #6e6e73 Metadata, Eyebrows, Placeholders */
-    --label-quaternary: 240 3% 54%; /* #86868d Subtle Icons, Footers */
+    /* Text hierarchy and separators */
+    --label-primary: 150 14% 11%;
+    --label-secondary: 150 5% 33%;
+    --label-tertiary: 150 4% 40%;
+    --label-quaternary: 150 4% 54%;
     --separator: 0 0% 0% / 0.09;
     --separator-strong: 0 0% 0% / 0.22;
 
-    /* Apple System Colors */
-    --apple-blue: #007aff;
-    --apple-green: #34c759;
-    --apple-indigo: #5856d6;
-    --apple-orange: #ff9500;
-    --apple-red: #ff3b30;
-    --apple-purple: #af52de;
-    --apple-teal: #5ac8fa;
-    --apple-gray-1: #8e8e93;
-    --apple-gray-2: #aeaeb2;
-    --apple-gray-3: #c7c7cc;
-    --apple-gray-4: #d1d1d6;
-    --apple-gray-5: #e5e5ea;
-    --apple-gray-6: #f2f2f7;
-
-    /* Tahoe Glass Ground Gradients & Glass Materials */
-    --tahoe-ground: radial-gradient(110% 80% at 10% 0%, #cfe0f7 0%, rgba(207, 224, 247, 0) 62%),
-      radial-gradient(90% 110% at 100% 100%, #2f6fd0 0%, rgba(47, 111, 208, 0) 72%),
-      linear-gradient(165deg, #b4ccf0 0%, #7ea6e6 50%, #4f86dc 100%);
-
-    --glass-window-bg: rgba(255, 255, 255, 0.84);
-    --glass-sidebar-bg: rgba(245, 245, 247, 0.78);
-    --glass-card-bg: rgba(255, 255, 255, 0.82);
-    --glass-border: rgba(255, 255, 255, 0.65);
-    --glass-border-subtle: rgba(0, 0, 0, 0.09);
-
-    /* Stageshow Tokens */
-    --accent-raw: #007aff;
-    --accent-ink: #ffffff;
-    --acid: #34c759;
-    --line: rgba(60, 60, 67, 0.14);
-    --line-strong: rgba(60, 60, 67, 0.28);
-    --grid: rgba(0, 122, 255, 0.06);
-
-    /* Apple Status Tints (Light — WCAG AA on white/light surfaces) */
+    /* Status tints for light surfaces */
     --amber-200: 35 92% 40%;
     --amber-300: 32 95% 36%;
     --amber-400: 30 95% 34%;
@@ -92,72 +58,38 @@
   }
 
   .dark {
-    /* macOS 26/27 (Tahoe / Liquid Glass & Apple HIG) Dark Palette */
-    --background: 240 6% 9%; /* #161618 Neutral Deep Charcoal */
-    --foreground: 240 12% 96%; /* #f5f5f7 Apple Primary Label Dark */
-    --card: 240 6% 13%; /* #1f1f23 Elevated Neutral Surface */
-    --card-foreground: 240 12% 96%;
-    --popover: 240 6% 14%; /* #222226 */
-    --popover-foreground: 240 12% 96%;
-    --primary: 211 100% 52%; /* #0a84ff Apple System Blue Dark */
-    --primary-foreground: 0 0% 100%; /* #ffffff */
-    --secondary: 240 6% 17%; /* #28282d */
-    --secondary-foreground: 240 12% 96%;
-    --muted: 240 6% 17%;
-    --muted-foreground: 240 5% 70%; /* #b0b0b8 Secondary Label (>=7.0:1) */
-    --accent: 211 100% 52%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 4 100% 61%; /* #ff453a Apple System Red Dark */
+    /* Same roles, picked for a dark surface */
+    --background: 156 8% 8%; /* #131615 */
+    --foreground: 140 12% 93%; /* #ebf0ec */
+    --card: 156 7% 11%;
+    --card-foreground: 140 12% 93%;
+    --popover: 156 7% 13%;
+    --popover-foreground: 140 12% 93%;
+    --primary: 150 38% 63%; /* #7dc5a0 pine, lifted for dark */
+    --primary-foreground: 150 30% 8%;
+    --secondary: 156 6% 16%;
+    --secondary-foreground: 140 12% 93%;
+    --muted: 156 6% 16%;
+    --muted-foreground: 150 5% 68%;
+    --accent: 156 6% 18%;
+    --accent-foreground: 140 12% 93%;
+    --destructive: 4 72% 52%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 5% 22%; /* #35353b */
-    --border-strong: 240 5% 34%; /* #53535c */
-    --input: 240 5% 22%;
-    --ring: 211 100% 52%;
-    --radius: 0.625rem;
+    --border: 156 5% 20%;
+    --border-strong: 156 5% 34%;
+    --input: 156 5% 24%;
+    --ring: 150 38% 63%;
+    --radius: 0.5rem;
 
-    /* macOS 27 Semantic Label & Separator Hierarchy (Dark) */
-    --label-primary: 240 12% 96%; /* #f5f5f7 Titles, Primary Values */
-    --label-secondary: 240 5% 72%; /* #b4b4bc Subtitles, Descriptions, Headers */
-    --label-tertiary: 240 4% 58%; /* #909098 Metadata, Eyebrows, Placeholders */
-    --label-quaternary: 240 3% 43%; /* #6b6b72 Subtle Icons, Footers */
+    /* Text hierarchy and separators */
+    --label-primary: 140 12% 93%;
+    --label-secondary: 150 5% 70%;
+    --label-tertiary: 150 4% 60%;
+    --label-quaternary: 150 3% 45%;
     --separator: 0 0% 100% / 0.10;
     --separator-strong: 0 0% 100% / 0.22;
 
-    /* Apple System Colors (Dark) */
-    --apple-blue: #0a84ff;
-    --apple-green: #30d158;
-    --apple-indigo: #5e5ce6;
-    --apple-orange: #ff9f0a;
-    --apple-red: #ff453a;
-    --apple-purple: #bf5af2;
-    --apple-teal: #64d2ff;
-    --apple-gray-1: #8e8e93;
-    --apple-gray-2: #636366;
-    --apple-gray-3: #48484a;
-    --apple-gray-4: #3a3a3c;
-    --apple-gray-5: #2c2c2e;
-    --apple-gray-6: #1c1c1e;
-
-    /* Tahoe Glass Ground Gradients & Glass Materials (Dark) */
-    --tahoe-ground: radial-gradient(110% 80% at 10% 0%, #1e2e4a 0%, rgba(30, 46, 74, 0) 62%),
-      radial-gradient(90% 110% at 100% 100%, #0c1a32 0%, rgba(12, 26, 50, 0) 72%),
-      linear-gradient(165deg, #0e1526 0%, #131f38 50%, #09101f 100%);
-
-    --glass-window-bg: rgba(24, 24, 27, 0.80);
-    --glass-sidebar-bg: rgba(20, 20, 23, 0.78);
-    --glass-card-bg: rgba(31, 31, 35, 0.75);
-    --glass-border: rgba(255, 255, 255, 0.12);
-    --glass-border-subtle: rgba(255, 255, 255, 0.08);
-
-    /* Stageshow Tokens */
-    --accent-raw: #0a84ff;
-    --accent-ink: #ffffff;
-    --acid: #30d158;
-    --line: rgba(255, 255, 255, 0.12);
-    --line-strong: rgba(255, 255, 255, 0.25);
-    --grid: rgba(10, 132, 255, 0.08);
-
-    /* Accent status tints (Dark — high legibility on #161618 / #1f1f23) */
+    /* Status tints for dark surfaces */
     --amber-200: 48 96% 78%;
     --amber-300: 45 96% 68%;
     --amber-400: 40 98% 60%;
@@ -185,7 +117,6 @@
 
   body {
     @apply bg-background text-foreground;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -231,117 +162,50 @@
   .text-pretty {
     text-wrap: pretty;
   }
-  .bg-graph-grid {
-    background-image: linear-gradient(var(--grid) 1px, transparent 1px),
-      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-    background-size: 28px 28px;
-    background-position: -1px -1px;
-  }
-
-  /* Finder · Frosted Glass Core Utilities */
-  .bg-tahoe-ground {
-    background: var(--tahoe-ground);
-  }
-
-  .glass-window {
-    background: var(--glass-window-bg);
-    backdrop-filter: blur(28px) saturate(1.8);
-    -webkit-backdrop-filter: blur(28px) saturate(1.8);
-    box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.12),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.7),
-      0 24px 60px -10px rgba(10, 30, 80, 0.3),
-      0 8px 20px -10px rgba(10, 30, 80, 0.18);
-  }
-
-  .dark .glass-window {
-    box-shadow:
-      0 0 0 0.5px rgba(255, 255, 255, 0.15),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.1),
-      0 30px 70px -15px rgba(0, 0, 0, 0.6),
-      0 10px 25px -10px rgba(0, 0, 0, 0.4);
-  }
-
-  .glass-sidebar {
-    background: var(--glass-sidebar-bg);
-    backdrop-filter: blur(24px) saturate(1.6);
-    -webkit-backdrop-filter: blur(24px) saturate(1.6);
-    box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.06),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.8),
-      0 3px 14px rgba(20, 35, 70, 0.06);
-  }
-
-  .dark .glass-sidebar {
-    box-shadow:
-      0 0 0 0.5px rgba(255, 255, 255, 0.08),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.06),
-      0 3px 14px rgba(0, 0, 0, 0.35);
-  }
-
-  .glass-card {
-    background: var(--glass-card-bg);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.06),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.8),
-      0 2px 8px rgba(15, 25, 45, 0.04);
-  }
-
-  .dark .glass-card {
-    box-shadow:
-      0 0 0 0.5px rgba(255, 255, 255, 0.08),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.04),
-      0 2px 8px rgba(0, 0, 0, 0.25);
-  }
-
-  .glass-capsule {
-    border-radius: 9999px;
-    background: rgba(255, 255, 255, 0.8);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.08),
-      inset 0 0.5px 0 rgba(255, 255, 255, 1),
-      0 1px 3px rgba(20, 30, 60, 0.06);
-  }
-
-  .dark .glass-capsule {
-    background: rgba(36, 36, 42, 0.82);
-    box-shadow:
-      0 0 0 0.5px rgba(255, 255, 255, 0.12),
-      inset 0 0.5px 0 rgba(255, 255, 255, 0.08),
-      0 1px 3px rgba(0, 0, 0, 0.3);
-  }
-  .shadow-offset-accent {
-    box-shadow: 14px 14px 0 var(--accent-raw);
-  }
-  @media (max-width: 680px) {
-    .shadow-offset-accent {
-      box-shadow: 8px 8px 0 var(--accent-raw);
-    }
-  }
 }
 
-/* Marketing motion: CSS only, and skipped entirely when reduced motion is requested. */
+/* Native disclosures open smoothly where the browser supports it, instantly elsewhere. */
+:root {
+  interpolate-size: allow-keywords;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes marketing-rise {
-    from { opacity: 0; transform: translateY(14px); }
-    to { opacity: 1; transform: none; }
+  details::details-content {
+    block-size: 0;
+    overflow-y: clip;
+    opacity: 0;
+    transition: block-size 180ms ease-out, opacity 180ms ease-out, content-visibility 180ms allow-discrete;
   }
-  @keyframes marketing-float {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-10px); }
+  details[open]::details-content {
+    block-size: auto;
+    opacity: 1;
   }
-  .marketing-rise {
-    animation: marketing-rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  }
-  .marketing-rise:nth-child(2) { animation-delay: 0.08s; }
-  .marketing-rise:nth-child(3) { animation-delay: 0.16s; }
-  .marketing-float {
-    animation: marketing-float 9s ease-in-out infinite;
-  }
-  .marketing-float:nth-of-type(2) { animation-delay: -4.5s; }
-}
 
+  /* Score bars draw once when a report opens. */
+  @keyframes meter-grow {
+    from { transform: scaleX(0); }
+  }
+  .meter-grow {
+    transform-origin: left;
+    animation: meter-grow 600ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+
+  /* The running scan step. */
+  @keyframes step-sweep {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(250%); }
+  }
+  .step-sweep {
+    animation: step-sweep 1.6s ease-in-out infinite;
+  }
+
+  /* Homepage map: edges draw in once, after the modules are visible. */
+  @keyframes edge-draw {
+    from { stroke-dashoffset: 1; }
+    to { stroke-dashoffset: 0; }
+  }
+  .edge-draw {
+    stroke-dasharray: 1;
+    animation: edge-draw 900ms ease-out both;
+  }
+}

@@ -1,5 +1,9 @@
 import { prisma } from '@/lib/prisma'
 import { encrypt, decrypt } from '@/lib/crypto'
+import { isAppToken, listInstalledRepositories, refreshUserToken, type RawRepo } from './github-app'
+
+/** Longer than one scan, so a token cannot expire halfway through it. */
+const RENEW_BEFORE_MS = 10 * 60_000
 
 export type GitHubRepo = {
   id: number
@@ -24,18 +28,6 @@ export type GitHubAccountSummary = {
   createdAt: Date
   updatedAt: Date
   status?: 'healthy' | 'expired' | 'rate_limited' | 'error'
-}
-
-type RawRepo = {
-  id: number
-  name: string
-  full_name: string
-  html_url: string
-  default_branch: string
-  private: boolean
-  description: string | null
-  language: string | null
-  updated_at: string
 }
 
 export interface TokenValidationResult {
@@ -185,6 +177,8 @@ export async function addGitHubAccount(
     },
     update: {
       accessToken: encryptedToken,
+      refreshToken: null,
+      tokenExpiresAt: null,
       accountName: defaultLabel,
       tokenType: 'pat',
       avatarUrl: validation.avatarUrl,
@@ -203,12 +197,11 @@ export async function addGitHubAccount(
     },
   })
 
-  // Keep User.githubAccessToken in sync if this is default
+  // The user profile shows the default account
   if (isDefault || account.isDefault) {
     await prisma.user.update({
       where: { id: userId },
       data: {
-        githubAccessToken: encryptedToken,
         githubUsername: validation.username,
         avatarUrl: validation.avatarUrl ?? undefined,
         tokenScope: validation.scopes?.join(', '),
@@ -268,7 +261,6 @@ export async function removeGitHubAccount(userId: string, accountId: string) {
     await prisma.user.update({
       where: { id: userId },
       data: {
-        githubAccessToken: nextDefault.accessToken,
         githubUsername: nextDefault.username,
         avatarUrl: nextDefault.avatarUrl ?? undefined,
         tokenScope: nextDefault.scope,
@@ -303,7 +295,6 @@ export async function setDefaultGitHubAccount(userId: string, accountId: string)
     prisma.user.update({
       where: { id: userId },
       data: {
-        githubAccessToken: account.accessToken,
         githubUsername: account.username,
         avatarUrl: account.avatarUrl ?? undefined,
         tokenScope: account.scope,
@@ -326,8 +317,9 @@ export async function checkAccountHealth(userId: string, accountId: string) {
     throw new Error('GitHub account not found')
   }
 
-  const token = decrypt(account.accessToken)
-  const validation = await validateGitHubToken(token)
+  const validation: TokenValidationResult = await currentToken(account)
+    .then(validateGitHubToken)
+    .catch((error: unknown) => ({ valid: false, error: error instanceof Error ? error.message : 'Connection failed' }))
 
   return {
     id: account.id,
@@ -336,6 +328,37 @@ export async function checkAccountHealth(userId: string, accountId: string) {
     error: validation.error,
     scopes: validation.scopes,
   }
+}
+
+type StoredToken = { id: string; accessToken: string; refreshToken: string | null; tokenExpiresAt: Date | null }
+
+function needsRenewal(account: StoredToken): account is StoredToken & { refreshToken: string } {
+  return Boolean(
+    account.refreshToken && account.tokenExpiresAt && account.tokenExpiresAt.getTime() - Date.now() < RENEW_BEFORE_MS
+  )
+}
+
+/** Decrypts an account's token, renewing it first when it is about to expire. */
+async function currentToken(account: StoredToken): Promise<string> {
+  if (!needsRenewal(account)) return decrypt(account.accessToken)
+  return prisma.$transaction(
+    async (tx) => {
+      // This update locks the row: a refresh token works once, so parallel scans must take turns.
+      const locked = await tx.gitHubAccount.update({ where: { id: account.id }, data: { updatedAt: new Date() } })
+      if (!needsRenewal(locked)) return decrypt(locked.accessToken)
+      const renewed = await refreshUserToken(decrypt(locked.refreshToken))
+      await tx.gitHubAccount.update({
+        where: { id: account.id },
+        data: {
+          accessToken: encrypt(renewed.accessToken),
+          refreshToken: renewed.refreshToken ? encrypt(renewed.refreshToken) : null,
+          tokenExpiresAt: renewed.expiresAt,
+        },
+      })
+      return renewed.accessToken
+    },
+    { maxWait: 10_000, timeout: 20_000 }
+  )
 }
 
 /**
@@ -369,7 +392,7 @@ export async function resolveGitHubToken(
 
   if (targetAccount?.accessToken) {
     return {
-      token: decrypt(targetAccount.accessToken),
+      token: await currentToken(targetAccount),
       accountId: targetAccount.id,
     }
   }
@@ -394,6 +417,8 @@ export type ListReposResult = {
   isPublicFallback: boolean
   warning?: string
   username?: string
+  /** The user signed in with the GitHub App but has not installed it on any repository. */
+  needsInstall?: boolean
 }
 
 /**
@@ -428,11 +453,6 @@ export async function listUserRepos(
   })
 
   const username = targetAccount?.username ?? user?.githubUsername ?? undefined
-  let token = targetAccount?.accessToken ? decrypt(targetAccount.accessToken) : null
-  if (!token && user?.githubAccessToken) {
-    token = decrypt(user.githubAccessToken)
-  }
-
   const mapRepos = (raw: RawRepo[]): GitHubRepo[] =>
     raw.map((r) => ({
       id: r.id,
@@ -479,6 +499,14 @@ export async function listUserRepos(
     }
   }
 
+  let token: string | null = null
+  try {
+    if (targetAccount?.accessToken) token = await currentToken(targetAccount)
+    else if (user?.githubAccessToken) token = decrypt(user.githubAccessToken)
+  } catch (error) {
+    return fetchPublicFallback(error instanceof Error ? error.message : 'GitHub access could not be renewed.')
+  }
+
   if (!token) {
     return fetchPublicFallback(
       'GitHub account is not connected with a valid token. Showing public repositories. Re-authenticate or enter a Personal Access Token in Settings to view private repositories.'
@@ -486,8 +514,17 @@ export async function listUserRepos(
   }
 
   try {
+    if (isAppToken(token)) {
+      const installed = await listInstalledRepositories(token)
+      if (installed) return { repos: mapRepos(installed), isPublicFallback: false, username }
+      const fallback = await fetchPublicFallback(
+        'Choose which repositories Arbor can access to scan private code. Until then, only your public repositories are listed.'
+      )
+      return { ...fallback, needsInstall: true }
+    }
+
     const res = await fetch(
-      'https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator',
+      'https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member',
       {
         headers: {
           Authorization: `Bearer ${token}`,

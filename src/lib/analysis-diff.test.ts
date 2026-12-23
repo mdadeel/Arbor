@@ -80,4 +80,13 @@ describe('buildAnalysisDiff', () => {
     expect(diff.newFindings).toEqual([])
     expect(diff.resolvedFindings).toEqual([])
   })
+
+  it('matches large files across report versions', () => {
+    const report = (finding: object) => ({ ...baseReport, findings: [{ category: 'techDebt', file: 'lib/rules.ts', ...finding }] }) as never
+    const diff = buildAnalysisDiff(
+      report({ id: 'huge-file-lib/rules.ts', ruleId: 'huge-file-*' }),
+      report({ id: 'huge-file-lib/rules.ts' })
+    )
+    expect(diff).toMatchObject({ newFindings: [], resolvedFindings: [], unchangedCount: 1 })
+  })
 })

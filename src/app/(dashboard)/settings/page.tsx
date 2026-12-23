@@ -1,13 +1,12 @@
 import { redirect } from 'next/navigation'
-import { Github, Sparkles, User } from 'lucide-react'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { GitHubConnections } from '@/components/dashboard/settings/github-connections'
 import { AiSettings } from '@/components/dashboard/settings/ai-settings'
+
+export const metadata = { title: 'Settings' }
 
 export default async function SettingsPage({
   searchParams,
@@ -24,64 +23,41 @@ export default async function SettingsPage({
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       <div>
-        <h1 className="font-display text-xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-xs text-muted-foreground">
-          Manage your developer profile, GitHub connection, and optional AI advisor.
-        </p>
+        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
       </div>
 
       <Tabs defaultValue={defaultTab} className="space-y-4">
-        <TabsList className="h-9 flex-wrap">
-          <TabsTrigger value="profile" className="text-xs gap-1.5">
-            <User className="h-3.5 w-3.5" />
+        <TabsList>
+          <TabsTrigger value="profile">
             Profile
           </TabsTrigger>
-          <TabsTrigger value="connections" className="text-xs gap-1.5">
-            <Github className="h-3.5 w-3.5" />
-            GitHub Connections
+          <TabsTrigger value="connections">
+            GitHub accounts
           </TabsTrigger>
-          <TabsTrigger value="ai" className="text-xs gap-1.5">
-            <Sparkles className="h-3.5 w-3.5" />
-            AI Advisor
+          <TabsTrigger value="ai">
+            AI provider
           </TabsTrigger>
         </TabsList>
 
-        {/* Profile Tab */}
-        <TabsContent value="profile" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-4">
-              <CardTitle className="text-sm font-semibold">User Profile</CardTitle>
-              <CardDescription className="text-xs">
-                Your personal account details retrieved from GitHub OAuth.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center gap-4">
-                <Avatar className="h-16 w-16 border border-border">
-                  <AvatarImage src={user.image ?? undefined} alt={user.name ?? 'User'} />
-                  <AvatarFallback className="font-mono text-base font-semibold">
-                    {user.name?.slice(0, 2).toUpperCase() ?? 'DH'}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-foreground">{user.name ?? 'Developer'}</p>
-                  <p className="text-xs text-muted-foreground">{user.email ?? 'No public email'}</p>
-                  <Badge variant="outline" className="text-[10px] font-mono">
-                    GitHub account
-                  </Badge>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+        <TabsContent value="profile">
+          <div className="flex items-center gap-4 pt-2">
+            <Avatar className="size-14 border border-border">
+              <AvatarImage src={user.image ?? undefined} alt="" />
+              <AvatarFallback>{user.name?.slice(0, 2).toUpperCase() ?? '?'}</AvatarFallback>
+            </Avatar>
+            <div>
+              <p className="font-medium text-foreground">{user.name ?? 'No name on GitHub'}</p>
+              <p className="text-sm text-muted-foreground">{user.email ?? 'No public email'}</p>
+              <p className="text-sm text-muted-foreground">Your name, email and photo come from GitHub.</p>
+            </div>
+          </div>
         </TabsContent>
 
-        {/* Connections Tab */}
-        <TabsContent value="connections" className="space-y-4">
+        <TabsContent value="connections" className="pt-2">
           <GitHubConnections />
         </TabsContent>
 
-        {/* AI Advisor Tab */}
-        <TabsContent value="ai" className="space-y-4">
+        <TabsContent value="ai" className="pt-2">
           <AiSettings />
         </TabsContent>
       </Tabs>

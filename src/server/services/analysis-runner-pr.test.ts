@@ -15,7 +15,7 @@ const hoisted = vi.hoisted(() => ({
 vi.mock('@/lib/env', () => ({ env: { ANALYSIS_TIMEOUT_MS: 300_000 } }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    analysis: { findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    analysis: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
     project: { update: vi.fn() },
     $transaction: vi.fn(),
   },
@@ -95,6 +95,7 @@ beforeEach(() => {
       suppressions: [],
     },
   } as never)
+  vi.mocked(prisma.analysis.findFirst).mockResolvedValue(null)
   vi.mocked(prisma.analysis.updateMany).mockResolvedValue({ count: 1 } as never)
   vi.mocked(prisma.analysis.update).mockResolvedValue({} as never)
   vi.mocked(prisma.project.update).mockResolvedValue({} as never)
@@ -133,6 +134,28 @@ describe('processRepositoryAnalysis pull request checks', () => {
     )
   })
 
+  it('passes when the critical finding already exists on the default branch', async () => {
+    hoisted.runAnalysis.mockReturnValueOnce(reportWith([{ severity: 'critical' }], 64))
+    vi.mocked(prisma.analysis.findFirst).mockResolvedValueOnce({
+      findings: reportWith([{ severity: 'critical' }]).findings,
+    } as never)
+
+    await processRepositoryAnalysis('a1')
+
+    expect(hoisted.publishPullRequestStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        state: 'success',
+        description: 'Score 64/100 · 0 new critical (1 total) · 0 warnings',
+      })
+    )
+  })
+
+  it('never writes a pull request score onto the project', async () => {
+    await processRepositoryAnalysis('a1')
+
+    expect(prisma.project.update).not.toHaveBeenCalled()
+  })
+
   it('publishes an error status when the analysis fails', async () => {
     hoisted.cloneRepo.mockRejectedValueOnce(new Error('clone exploded'))
 
@@ -141,7 +164,7 @@ describe('processRepositoryAnalysis pull request checks', () => {
     expect(hoisted.publishPullRequestStatus).toHaveBeenCalledWith(
       expect.objectContaining({
         sha: headSha,
-        state: 'failure',
+        state: 'error',
         description: expect.stringMatching(/Arbor analysis failed/),
       })
     )

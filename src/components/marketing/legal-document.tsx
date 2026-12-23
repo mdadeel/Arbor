@@ -41,7 +41,7 @@ export function LegalDocument({ title, intro, sections }: LegalDocumentProps) {
           </header>
 
           <nav aria-label="On this page" className="rounded-xl border border-border bg-card p-5">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">On this page</p>
+            <p className="mb-3 text-sm text-muted-foreground">On this page</p>
             <ol className="grid gap-2 text-sm sm:grid-cols-2">
               {sections.map((section, index) => (
                 <li key={section.id}>

@@ -141,6 +141,39 @@ describe('authOptions callbacks', () => {
       expect(prisma.gitHubAccount.upsert).toHaveBeenCalledOnce()
     })
 
+    it('stores GitHub App tokens encrypted with their expiry, in one place only', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({ id: 'u1' } as any)
+      vi.mocked(prisma.user.update).mockResolvedValueOnce({ id: 'u1' } as any)
+
+      await callSignIn({
+        user: { name: 'dev', email: 'dev@example.com' },
+        account: { provider: 'github', access_token: 'ghu_a', refresh_token: 'ghr_b', expires_at: 1_800_000_000, scope: '' },
+        profile: { id: 1, login: 'dev' },
+      })
+
+      expect(vi.mocked(prisma.gitHubAccount.upsert).mock.calls[0][0].update).toMatchObject({
+        accessToken: 'encrypted_ghu_a',
+        refreshToken: 'encrypted_ghr_b',
+        tokenExpiresAt: new Date(1_800_000_000_000),
+        tokenType: 'app',
+      })
+      expect(vi.mocked(prisma.user.update).mock.calls[0][0].data).toMatchObject({ githubAccessToken: null })
+    })
+
+    it('fails the sign-in when the token cannot be saved', async () => {
+      vi.mocked(prisma.user.findUnique).mockResolvedValueOnce({ id: 'u1' } as any)
+      vi.mocked(prisma.user.update).mockResolvedValueOnce({ id: 'u1' } as any)
+      vi.mocked(prisma.gitHubAccount.upsert).mockRejectedValueOnce(new Error('db down'))
+
+      const result = await callSignIn({
+        user: { name: 'dev', email: 'dev@example.com' },
+        account: { provider: 'github', access_token: 'ghu_a' },
+        profile: { id: 1, login: 'dev' },
+      })
+
+      expect(result).toBe('/login?error=Callback')
+    })
+
     it('handles database errors gracefully without throwing an exception', async () => {
       vi.mocked(prisma.user.findUnique).mockRejectedValueOnce(new Error('Connection slot limit reached'))
 

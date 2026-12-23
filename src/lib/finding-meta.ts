@@ -18,6 +18,8 @@ const PREFIX_METHODS: Array<[string, string]> = [
   ['a11y-', 'AST (JSX inspection)'],
   ['img-alt', 'AST (JSX inspection)'],
   ['secret-', 'Pattern match'],
+  ['unsafe-', 'AST call inspection'],
+  ['tls-unverified', 'AST inspection'],
   ['no-env-example', 'Source scan + .env.example comparison'],
   ['undocumented-env', 'Source scan + .env.example comparison'],
   ['env-', 'Source scan + .env.example comparison'],

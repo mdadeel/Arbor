@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { readText } from './walk'
-import type { Finding, ImportGraph, ProjectStructure } from './types'
+import type { Finding, ImportGraph, ProjectStructure, UnsafeCall } from './types'
 
 interface SecretPattern {
   label: string
@@ -45,8 +45,11 @@ const SECRET_PATTERNS: SecretPattern[] = [
   },
 ]
 
-/** Values that are obviously templates, not live credentials. */
-const PLACEHOLDER_RE = /replace[-_ ]?me|placeholder|example|your[-_]|change[-_ ]?me|dummy|sample|<[^>]+>|\$\{|process\.env|import\.meta|xxx+|\*{4,}|^[a-z_]+$/i
+/** Shown on the public /checks page. */
+export const SECRET_LABELS = SECRET_PATTERNS.map((pattern) => pattern.label)
+
+/** Values that are obviously templates or URL paths, not live credentials. */
+const PLACEHOLDER_RE = /replace[-_ ]?me|placeholder|example|your[-_]|change[-_ ]?me|dummy|sample|<[^>]+>|\$\{|process\.env|import\.meta|xxx+|\*{4,}|^[a-z_]+$|^\/[a-z_:/-]+$/i
 
 /**
  * Paths whose credential-shaped strings are expected: fixtures, examples and the
@@ -78,6 +81,32 @@ function isDevConnectionString(match: string): boolean {
   const password = credentials.slice(separator + 1)
   // Same value for both, or an obvious stand-in.
   return password === user || /^(?:pass(?:word)?|secret|root|admin|test|changeme|\d{1,6})$/i.test(password)
+}
+
+const UNSAFE_CALLS: Record<UnsafeCall['rule'], { title: string; detail: string }> = {
+  'unsafe-eval': { title: 'Runtime value executed as code', detail: 'eval or the Function constructor receives a value that is not a constant.' },
+  'unsafe-shell': { title: 'Shell command built from variables', detail: 'A child_process exec call runs a command assembled at runtime.' },
+  'unsafe-sql': { title: 'SQL query built from variables', detail: 'A query method receives SQL assembled at runtime instead of bound parameters.' },
+  'tls-unverified': { title: 'TLS certificate check turned off', detail: 'rejectUnauthorized is false, so the server certificate is not verified.' },
+}
+
+/** Tests and examples run no production traffic, so they are left out. */
+export function unsafeCallFindings(calls: readonly UnsafeCall[], relFile: string): Finding[] {
+  if (isLowSignalPath(relFile) || /(?:^|\/)(?:tests?|e2e|cypress)\//i.test(relFile)) return []
+  return calls.map(({ rule, line, fromRequest }) => ({
+    id: `${rule}-${relFile}-${line}`,
+    ruleId: rule,
+    category: 'security',
+    severity: fromRequest ? 'critical' : 'warning',
+    confidence: fromRequest ? 'high' : 'medium',
+    title: fromRequest ? `${UNSAFE_CALLS[rule].title} (request input)` : UNSAFE_CALLS[rule].title,
+    detail: fromRequest
+      ? `${UNSAFE_CALLS[rule].detail} Request data appears directly in it.`
+      : UNSAFE_CALLS[rule].detail,
+    evidence: [`${relFile}:${line}`],
+    file: relFile,
+    line,
+  }))
 }
 
 /** Per-file ceiling so one generated or minified file cannot flood the report. */
@@ -408,6 +437,7 @@ export function detectDeadExports(
 }
 
 export function accessibilityFindings(text: string, relFile: string): Finding[] {
+  if (isLowSignalPath(relFile)) return []
   const findings: Finding[] = []
   const lineAt = (index: number) => text.slice(0, index).split('\n').length
 
@@ -438,7 +468,8 @@ export function accessibilityFindings(text: string, relFile: string): Finding[] 
       const visibleText = inner
         .replace(/<!--[\s\S]*?-->/g, ' ')
         .replace(/<[^>]*>/g, ' ')
-        .replace(/\{[^{}]*\}/g, ' ')
+        // Comments and icon-only branches ({open ? <X /> : <Menu />}) hold no text; any other expression may.
+        .replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}|\{[^{}]*(?:&&|\?\s*:)\s*\}/g, ' ')
         .replace(/&(?:nbsp|#\d+|#x[\da-f]+|amp|lt|gt);/gi, ' ')
         .trim()
       if (visibleText || /\b(?:aria-label|aria-labelledby|title)\s*=/.test(element)) continue

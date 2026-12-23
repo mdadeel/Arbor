@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { generateMarkdownReport, generateJsonReport } from './export-report'
+import { generateMarkdownReport, generateJsonReport, getGrade } from './export-report'
 
 describe('Report Export Utilities', () => {
   const mockProject = {
@@ -125,5 +125,14 @@ describe('Report Export Utilities', () => {
     expect(parsed.project.slug).toBe('arbor')
     expect(parsed.analysis.overallScore).toBe(88)
     expect(parsed.analysis.findings).toHaveLength(3)
+  })
+})
+
+describe('getGrade', () => {
+  it('caps the grade while a critical finding is open', () => {
+    expect(getGrade(88)).toBe('A')
+    expect(getGrade(88, 1)).toBe('C')
+    expect(getGrade(40, 1)).toBe('D')
+    expect(getGrade(null, 1)).toBe('N/A')
   })
 })

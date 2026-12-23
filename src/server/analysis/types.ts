@@ -9,6 +9,14 @@ export type FindingCategory =
   | 'accessibility'
   | 'analysis'
 
+/** A call that runs non-constant text, or a disabled TLS check. */
+export interface UnsafeCall {
+  rule: 'unsafe-eval' | 'unsafe-shell' | 'unsafe-sql' | 'tls-unverified'
+  line: number
+  /** Request data appears directly in the expression. */
+  fromRequest: boolean
+}
+
 export type FindingSeverity = 'info' | 'warning' | 'critical'
 
 export interface Finding {

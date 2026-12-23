@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { parse, type ParserPlugin } from '@babel/parser'
 import traverse from '@babel/traverse'
+import type { UnsafeCall } from './types'
 import { readText } from './walk'
 
 export interface FileAnalysis {
@@ -22,6 +23,7 @@ export interface FileAnalysis {
   importedNamesByTarget: Record<string, string[]>
   cyclomaticComplexity: number
   functionCount: number
+  unsafeCalls: UnsafeCall[]
   parseFailed: boolean
 }
 
@@ -59,6 +61,43 @@ function guessRepoDir(file: string): string {
   return path.dirname(file)
 }
 
+const REQUEST_INPUT_RE = /\b(?:req|request|ctx)\.(?:body|query|params|headers|cookies)\b/
+const SQL_RE = /\b(?:select\s[\s\S]*\sfrom|insert\s+into|update\s[\s\S]*\sset|delete\s+from)\b/i
+const SQL_METHODS = new Set(['query', 'execute', 'raw', '$queryRawUnsafe', '$executeRawUnsafe'])
+
+/** Text assembled at runtime: a template with expressions, or `+` with a non-literal side. */
+function isBuiltString(node: any): boolean {
+  if (node?.type === 'TemplateLiteral') return node.expressions.length > 0
+  if (node?.type !== 'BinaryExpression' || node.operator !== '+') return false
+  const isLiteral = (side: any): boolean =>
+    side.type === 'StringLiteral' ||
+    (side.type === 'TemplateLiteral' && side.expressions.length === 0) ||
+    (side.type === 'BinaryExpression' && side.operator === '+' && isLiteral(side.left) && isLiteral(side.right))
+  return !isLiteral(node)
+}
+
+/** Calls that run text as code, a shell command, or SQL. Only non-constant text is reported. */
+function unsafeCallRule(node: any, usesChildProcess: boolean): { rule: UnsafeCall['rule']; arg: any } | null {
+  const callee = node.callee
+  const args = node.arguments
+  const isLiteral = (arg: any) => arg?.type === 'StringLiteral' || (arg?.type === 'TemplateLiteral' && !arg.expressions.length)
+  if (callee.type === 'Identifier') {
+    const code = callee.name === 'eval' ? args[0] : callee.name === 'Function' ? args.at(-1) : null
+    if (code && !isLiteral(code)) return { rule: 'unsafe-eval', arg: code }
+    if (usesChildProcess && /^exec(?:Sync)?$/.test(callee.name) && isBuiltString(args[0])) {
+      return { rule: 'unsafe-shell', arg: args[0] }
+    }
+  }
+  if (callee.type === 'MemberExpression' && callee.property.type === 'Identifier') {
+    const object = callee.object.type === 'Identifier' ? callee.object.name : ''
+    if (usesChildProcess && /^(?:cp|child_?process)$/i.test(object) && /^exec(?:Sync)?$/.test(callee.property.name) && isBuiltString(args[0])) {
+      return { rule: 'unsafe-shell', arg: args[0] }
+    }
+    if (SQL_METHODS.has(callee.property.name) && isBuiltString(args[0])) return { rule: 'unsafe-sql', arg: args[0] }
+  }
+  return null
+}
+
 export function parseFile(file: string, suppliedText?: string | null, repoRoot?: string): FileAnalysis {
   const text = suppliedText === undefined ? readText(file) : suppliedText
   const result: FileAnalysis = {
@@ -78,6 +117,7 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
     importedNamesByTarget: {},
     cyclomaticComplexity: 0,
     functionCount: 0,
+    unsafeCalls: [],
     parseFailed: false,
   }
   if (text == null) return result
@@ -116,6 +156,19 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
     if (!target) return
     const list = (result.importedNamesByTarget[target] ??= [])
     if (!list.includes(name)) list.push(name)
+  }
+
+  const usesChildProcess = /['"](?:node:)?child_process['"]/.test(text)
+  const recordUnsafeCall = (node: any) => {
+    const match = unsafeCallRule(node, usesChildProcess)
+    if (!match) return
+    const source = text.slice(match.arg.start, match.arg.end)
+    if (match.rule === 'unsafe-sql' && !SQL_RE.test(source)) return
+    result.unsafeCalls.push({
+      rule: match.rule,
+      line: node.loc?.start.line ?? 1,
+      fromRequest: REQUEST_INPUT_RE.test(source),
+    })
   }
 
   traverse(ast, {
@@ -180,7 +233,18 @@ export function parseFile(file: string, suppliedText?: string | null, repoRoot?:
     ExportDefaultDeclaration() {
       result.hasDefaultExport = true
     },
+    NewExpression(p) {
+      recordUnsafeCall(p.node)
+    },
+    ObjectProperty(p) {
+      const { key, value } = p.node
+      const name = key.type === 'Identifier' ? key.name : key.type === 'StringLiteral' ? key.value : ''
+      if (name === 'rejectUnauthorized' && value.type === 'BooleanLiteral' && !value.value) {
+        result.unsafeCalls.push({ rule: 'tls-unverified', line: p.node.loc?.start.line ?? 1, fromRequest: false })
+      }
+    },
     CallExpression(p) {
+      recordUnsafeCall(p.node)
       const callee = p.node.callee
       if (
         callee.type === 'Identifier' &&

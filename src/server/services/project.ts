@@ -1,6 +1,9 @@
 import { prisma } from '@/lib/prisma'
 import { filterStoredFindings } from '@/lib/finding-suppression'
 
+/** Pull request scans never represent the project itself. */
+const BRANCH_SCAN = { pullRequestNumber: null } as const
+
 export function slugify(input: string): string {
   return input
     .toLowerCase()
@@ -52,9 +55,10 @@ export async function listProjects(userId: string) {
     where: { userId, status: 'active' },
     orderBy: { updatedAt: 'desc' },
     include: {
-      _count: { select: { analyses: true } },
+      _count: { select: { analyses: { where: BRANCH_SCAN } } },
       // Only scalar columns are selected; the findings JSON is never loaded here.
       analyses: {
+        where: BRANCH_SCAN,
         take: 6,
         orderBy: { createdAt: 'desc' },
         select: {
@@ -90,14 +94,16 @@ export async function getProjectBySlug(userId: string, slug: string) {
       scanCadence: true,
       nextScanAt: true,
       lastScheduledScanAt: true,
-      _count: { select: { analyses: true } },
+      prChecksEnabled: true,
+      status: true,
+      _count: { select: { analyses: { where: BRANCH_SCAN } } },
     },
   })
   if (!project) return null
 
   const [analyses, latestCompletedAnalysis, suppressions] = await Promise.all([
     prisma.analysis.findMany({
-      where: { projectId: project.id },
+      where: { projectId: project.id, ...BRANCH_SCAN },
       orderBy: { createdAt: 'desc' },
       take: 10,
       select: {
@@ -114,7 +120,7 @@ export async function getProjectBySlug(userId: string, slug: string) {
       },
     }),
     prisma.analysis.findFirst({
-      where: { projectId: project.id, status: 'completed' },
+      where: { projectId: project.id, status: 'completed', ...BRANCH_SCAN },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,

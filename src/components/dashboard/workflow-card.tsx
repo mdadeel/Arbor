@@ -1,9 +1,10 @@
 'use client'
 
 import { useState } from 'react'
-import { Loader2, Workflow } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Notice } from '@/components/ui/notice'
+import { Section } from '@/components/ui/section'
 import { SCAN_CADENCES, type ScanCadence } from '@/lib/workflow'
 
 interface WorkflowCardProps {
@@ -12,8 +13,9 @@ interface WorkflowCardProps {
   nextScanAt: string | null
   lastScheduledScanAt: string | null
   prChecksAvailable: boolean
+  initialPrChecks: boolean
   onSaveSchedule: (input: { enabled: boolean; cadence: ScanCadence }) => Promise<void> | void
-  onEnablePrChecks: () => Promise<{ created?: boolean } | void> | void
+  onSetPrChecks: (enabled: boolean) => Promise<void> | void
 }
 
 function formatDay(value: string | null): string | null {
@@ -33,13 +35,15 @@ export function WorkflowCard({
   nextScanAt,
   lastScheduledScanAt,
   prChecksAvailable,
+  initialPrChecks,
   onSaveSchedule,
-  onEnablePrChecks,
+  onSetPrChecks,
 }: WorkflowCardProps) {
   const [enabled, setEnabled] = useState(initialEnabled)
   const [cadence, setCadence] = useState<ScanCadence>(initialCadence)
   const [saving, setSaving] = useState(false)
-  const [enabling, setEnabling] = useState(false)
+  const [prChecks, setPrChecks] = useState(initialPrChecks)
+  const [switching, setSwitching] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
 
@@ -60,33 +64,24 @@ export function WorkflowCard({
     }
   }
 
-  const handleEnablePrChecks = async () => {
-    setEnabling(true)
+  const handlePrChecks = async (next: boolean) => {
+    setSwitching(true)
     setError(null)
     setMessage(null)
     try {
-      const result = await onEnablePrChecks()
-      setMessage(result && result.created === false ? 'PR checks webhook updated.' : 'PR checks connected.')
+      await onSetPrChecks(next)
+      setPrChecks(next)
+      setMessage(next ? 'Pull request checks are on.' : 'Pull request checks are off.')
     } catch (err) {
       setError(errorMessage(err))
     } finally {
-      setEnabling(false)
+      setSwitching(false)
     }
   }
 
   return (
-    <Card className="border-border">
-      <CardHeader className="py-3 px-4 border-b border-border/80">
-        <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-          <Workflow className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          Automation
-        </CardTitle>
-        <CardDescription className="text-xs mt-0.5">
-          Scheduled re-scans run through the cron worker. PR checks analyze pull request head commits and post a{' '}
-          <code className="font-mono">arbor/code-health</code> commit status.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-4 space-y-4 text-xs">
+    <Section title="Automation" description="Scan on a schedule, or check every pull request before it merges.">
+      <div className="space-y-5 text-sm">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
@@ -94,18 +89,18 @@ export function WorkflowCard({
                 type="checkbox"
                 checked={enabled}
                 onChange={(event) => setEnabled(event.target.checked)}
-                className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                className="size-4 cursor-pointer accent-primary"
               />
               Scheduled re-scans
             </label>
             <label className="flex items-center gap-1.5 text-muted-foreground">
-              <span>Cadence</span>
+              <span className="sr-only">How often</span>
               <select
                 aria-label="Scan cadence"
                 value={cadence}
                 disabled={!enabled}
                 onChange={(event) => setCadence(event.target.value as ScanCadence)}
-                className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground disabled:opacity-50"
+                className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground disabled:opacity-50"
               >
                 {SCAN_CADENCES.map((option) => (
                   <option key={option} value={option}>
@@ -119,47 +114,39 @@ export function WorkflowCard({
               size="sm"
               onClick={handleSave}
               disabled={saving}
-              className="h-7 text-xs cursor-pointer"
             >
               {saving ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : null}
               {saving ? 'Saving…' : 'Save schedule'}
             </Button>
           </div>
           <p className="text-muted-foreground">
-            Next scan: {enabled ? (nextDay ?? 'pending save') : 'disabled'}
-            {lastDay ? ` · Last scheduled scan: ${lastDay}` : null}
+            Next scan: {enabled ? (nextDay ?? 'set when you save') : 'none, the schedule is off'}
+            {lastDay ? `. Last scheduled scan: ${lastDay}` : null}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3">
+        <div className="space-y-1">
+          <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
+            <input
+              type="checkbox"
+              checked={prChecks}
+              disabled={switching || (!prChecksAvailable && !prChecks)}
+              onChange={(event) => handlePrChecks(event.target.checked)}
+              className="size-4 cursor-pointer accent-primary"
+            />
+            Pull request checks
+            {switching ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : null}
+          </label>
           <p className="text-muted-foreground">
             {prChecksAvailable
-              ? 'Connect this repository to the Arbor webhook to run PR checks on opened, reopened, and updated pull requests.'
-              : 'PR checks need GITHUB_WEBHOOK_SECRET configured on the server before a webhook can be created.'}
+              ? 'Scans each pull request when it is opened or updated, and posts an arbor/code-health status on the commit.'
+              : 'Not available yet. Whoever runs this Arbor server needs to set GITHUB_WEBHOOK_SECRET.'}
           </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleEnablePrChecks}
-            disabled={!prChecksAvailable || enabling}
-            className="h-7 text-xs cursor-pointer shrink-0"
-          >
-            {enabling ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : null}
-            {enabling ? 'Connecting…' : 'Set up PR checks'}
-          </Button>
         </div>
 
-        {error && (
-          <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-red-600 dark:text-red-300">
-            {error}
-          </p>
-        )}
-        {message && (
-          <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-700 dark:text-emerald-300">
-            {message}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+        {error && <Notice tone="error">{error}</Notice>}
+        {message && <Notice>{message}</Notice>}
+      </div>
+    </Section>
   )
 }

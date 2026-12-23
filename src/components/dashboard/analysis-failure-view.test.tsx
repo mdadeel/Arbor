@@ -8,9 +8,8 @@ afterEach(() => {
 })
 
 describe('AnalysisFailureView', () => {
-  it('renders timeout failure explanation, new analysis action, and previous report button', () => {
+  it('renders timeout failure explanation, scan again action, and previous report note', () => {
     const retry = vi.fn()
-    const viewPrevious = vi.fn()
 
     render(
       <AnalysisFailureView
@@ -19,26 +18,23 @@ describe('AnalysisFailureView', () => {
         branch="main"
         hasPreviousReport={true}
         onRetryNewAnalysis={retry}
-        onViewPreviousReport={viewPrevious}
         isRetrying={false}
       />
     )
 
-    expect(screen.getByText('Analysis could not complete')).toBeDefined()
+    expect(screen.getByText('The latest scan failed')).toBeDefined()
     expect(screen.getByText(/Analysis timed out before completing inspection/i)).toBeDefined()
 
-    const retryBtn = screen.getByRole('button', { name: /start a new analysis/i })
+    const retryBtn = screen.getByRole('button', { name: /scan again/i })
     fireEvent.click(retryBtn)
     expect(retry).toHaveBeenCalledOnce()
 
-    const prevBtn = screen.getByRole('button', { name: /view last completed report/i })
-    fireEvent.click(prevBtn)
-    expect(viewPrevious).toHaveBeenCalledOnce()
+    expect(screen.getByText(/last completed report is still shown below/i)).toBeDefined()
 
     expect(screen.getByText(/scan-err-1/)).toBeDefined()
   })
 
-  it('renders GitHub integrations link for authentication or permission failures', () => {
+  it('renders GitHub accounts link for authentication or permission failures', () => {
     render(
       <AnalysisFailureView
         errorMessage="Bad credentials (401) encountered while accessing repository."
@@ -51,8 +47,8 @@ describe('AnalysisFailureView', () => {
     )
 
     expect(screen.getByText(/GitHub authentication was rejected/i)).toBeDefined()
-    const link = screen.getByRole('link', { name: /manage github integrations/i })
+    const link = screen.getByRole('link', { name: /manage github accounts/i })
     expect(link).toBeDefined()
-    expect(link.getAttribute('href')).toBe('/settings')
+    expect(link.getAttribute('href')).toBe('/settings?tab=connections')
   })
 })

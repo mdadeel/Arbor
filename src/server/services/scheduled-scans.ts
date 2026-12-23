@@ -38,7 +38,7 @@ export async function runDueScheduledScans(options: { now?: Date; limit?: number
     }
 
     const running = await prisma.analysis.findFirst({
-      where: { projectId: project.id, status: { in: [...RUNNING_STATUSES] } },
+      where: { projectId: project.id, pullRequestNumber: null, status: { in: [...RUNNING_STATUSES] } },
       select: { id: true },
     })
     if (running) {

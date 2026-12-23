@@ -42,6 +42,7 @@ function emptyAnalysis(): FileAnalysis {
     importedNamesByTarget: {},
     cyclomaticComplexity: 0,
     functionCount: 0,
+    unsafeCalls: [],
     parseFailed: false,
   }
 }

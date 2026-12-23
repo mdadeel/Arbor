@@ -1,79 +1,20 @@
-import { Clock3, Loader2 } from 'lucide-react'
+import { AlertCircle, CheckCircle2, CircleDashed, Clock3, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type AnalysisStatus = 'queued' | 'cloning' | 'analyzing' | 'completed' | 'failed' | string
-export type FindingSeverity = 'critical' | 'warning' | 'info'
-
-const STATUS_LABELS: Record<string, string> = {
-  'no-analysis': 'Not analyzed',
-  queued: 'Queued',
-  cloning: 'Preparing repository',
-  analyzing: 'Analyzing',
-  completed: 'Completed',
-  failed: 'Failed',
+const STATUSES: Record<string, { label: string; icon: typeof Clock3; tone?: string }> = {
+  queued: { label: 'Queued', icon: Clock3, tone: 'text-amber-600 dark:text-amber-400' },
+  cloning: { label: 'Preparing repository', icon: Loader2, tone: 'text-primary animate-spin motion-reduce:animate-none' },
+  analyzing: { label: 'Analyzing', icon: Loader2, tone: 'text-primary animate-spin motion-reduce:animate-none' },
+  completed: { label: 'Completed', icon: CheckCircle2 },
+  failed: { label: 'Failed', icon: AlertCircle, tone: 'text-red-600 dark:text-red-400' },
 }
 
-interface StatusBadgeProps {
-  status: string
-  label?: string
-  className?: string
-  showSpinner?: boolean
-}
-
-export function StatusBadge({
-  status,
-  label,
-  className,
-  showSpinner = true,
-}: StatusBadgeProps) {
-  const isQueued = status === 'queued'
-  const isProcessing = status === 'cloning' || status === 'analyzing'
-  const isRunning = isQueued || isProcessing
-  const isSuccess = ['completed', 'active', 'healthy', 'set'].includes(status)
-  const isWarning = ['warning', 'different', 'archived', 'delayed'].includes(status)
-  const isError = ['failed', 'critical', 'missing', 'error'].includes(status)
-
-  const styles = isProcessing
-    ? 'border-sky-500/30 bg-sky-500/10 text-sky-400'
-    : isQueued
-    ? 'border-amber-500/30 bg-amber-500/10 text-amber-400 dark:text-amber-300'
-    : isSuccess
-    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-    : isWarning
-    ? 'border-amber-500/30 bg-amber-500/10 text-amber-400'
-    : isError
-    ? 'border-red-500/30 bg-red-500/10 text-red-400'
-    : 'border-border bg-muted/50 text-muted-foreground'
-
+export function StatusBadge({ status, className }: { status: string; className?: string }) {
+  const { label, icon: Icon, tone } = STATUSES[status] ?? { label: 'Not analyzed', icon: CircleDashed }
   return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize tracking-wide',
-        styles,
-        className
-      )}
-    >
-      {isProcessing && showSpinner && (
-        <Loader2 className="h-3 w-3 animate-spin text-current" />
-      )}
-      {isQueued && (
-        <Clock3 className="h-3 w-3 text-current" />
-      )}
-      {!isRunning && (
-        <span
-          className={cn(
-            'h-1.5 w-1.5 rounded-full',
-            isSuccess
-              ? 'bg-emerald-400'
-              : isWarning
-              ? 'bg-amber-400'
-              : isError
-              ? 'bg-red-400'
-              : 'bg-muted-foreground'
-          )}
-        />
-      )}
-      <span>{label ?? STATUS_LABELS[status] ?? status.replaceAll('_', ' ')}</span>
+    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-sm', className)}>
+      <Icon className={cn('size-3.5 shrink-0', tone ?? 'text-muted-foreground')} aria-hidden="true" />
+      {label}
     </span>
   )
 }

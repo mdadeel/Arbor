@@ -18,7 +18,7 @@ const DIFF_REPORT_SELECT = {
   findings: true,
 } as const
 
-/** Diff a completed report against the previous completed scan of the same project. */
+/** Diff a completed report against the previous completed default-branch scan of the same project. */
 export async function compareCompletedAnalyses(
   userId: string,
   slug: string,
@@ -37,6 +37,7 @@ export async function compareCompletedAnalyses(
     where: {
       projectId: project.id,
       status: 'completed',
+      pullRequestNumber: null,
       id: { not: current.id },
       createdAt: { lt: current.createdAt },
     },

@@ -41,25 +41,25 @@ const STATIC_ACTIONS: Array<Omit<CommandEntry, 'category' | 'icon'>> = [
   {
     id: 'action-dashboard',
     title: 'Dashboard',
-    subtitle: 'Overview of repository health and recent analyses',
+    subtitle: 'What needs attention and recent scans',
     href: '/dashboard',
   },
   {
     id: 'action-all-projects',
-    title: 'All Projects',
+    title: 'Projects',
     subtitle: 'Browse all connected repositories',
     href: '/projects',
   },
   {
     id: 'action-new-project',
-    title: 'Connect New Repository',
-    subtitle: 'Import a GitHub repository and trigger an audit',
+    title: 'Add project',
+    subtitle: 'Connect a GitHub repository',
     href: '/projects/new',
   },
   {
     id: 'action-settings',
     title: 'Settings',
-    subtitle: 'Manage profile and GitHub connection',
+    subtitle: 'GitHub accounts and AI provider',
     href: '/settings',
   },
 ]
@@ -113,7 +113,7 @@ export function CommandMenu({ open, onOpenChange, projects = [] }: CommandMenuPr
         category: 'Quick Navigation',
         icon:
           action.id === 'action-new-project' ? (
-            <Plus className="h-4 w-4 shrink-0 text-emerald-400" />
+            <Plus className="h-4 w-4 shrink-0 text-primary" />
           ) : action.id === 'action-settings' ? (
             <Settings className="h-4 w-4 shrink-0 text-muted-foreground" />
           ) : (
@@ -202,7 +202,7 @@ export function CommandMenu({ open, onOpenChange, projects = [] }: CommandMenuPr
           ) : (
             Object.entries(groupedSections).map(([category, items]) => (
               <div key={category} className="space-y-1">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="px-2.5 py-1 text-[10px] text-muted-foreground">
                   {category} ({items.length})
                 </div>
                 <div className="space-y-0.5">
@@ -235,7 +235,7 @@ export function CommandMenu({ open, onOpenChange, projects = [] }: CommandMenuPr
                           </div>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          {item.score != null && <ScoreBadge score={item.score} size="sm" />}
+                          {item.score != null && <ScoreBadge score={item.score} />}
                           {isSelected && <CornerDownLeft className="h-3 w-3 text-muted-foreground" />}
                         </div>
                       </button>

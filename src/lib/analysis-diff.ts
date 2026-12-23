@@ -45,7 +45,9 @@ const SCORE_FIELDS: Array<[string, string, keyof DiffReport]> = [
 ]
 
 function findingKey(finding: DiffFinding): string {
-  return `${findingRuleId(finding)}|${finding.file ?? ''}|${finding.line ?? ''}`
+  // Older reports store this rule as "huge-file-*", newer ones as "huge-file-<path>".
+  const rule = findingRuleId(finding).replace(/^huge-file-.*/, 'huge-file')
+  return `${rule}|${finding.file ?? ''}|${finding.line ?? ''}`
 }
 
 /**

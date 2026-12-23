@@ -1,6 +1,11 @@
 import type { Metadata } from 'next'
+import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google'
 import './globals.css'
 import { TRPCProvider } from '@/lib/trpc-provider'
+
+// Self-hosted by next/font, so visitors' browsers never contact Google.
+const sans = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600', '700'], variable: '--font-sans' })
+const mono = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-mono' })
 
 const appUrl = process.env.APP_URL || 'https://arborgit.vercel.app'
 
@@ -43,7 +48,6 @@ export const metadata: Metadata = {
     title: 'Arbor — Map and Understand Your Codebase',
     description:
       'Explore repository structure, dependency graphs, and health findings with deterministic AST analysis.',
-    creator: '@arborgit',
   },
   robots: {
     index: true,
@@ -78,7 +82,7 @@ const jsonLd = {
       operatingSystem: 'Web',
       applicationCategory: 'DeveloperApplication',
       url: appUrl,
-      sameAs: ['https://github.com/arborgit'],
+      sameAs: ['https://github.com/mdadeel/Arbor'],
       description:
         'Automated architectural analysis and codebase intelligence for developers. AST-based dependency graphs, tech debt detection, and repository health scores.',
       featureList: [
@@ -86,8 +90,11 @@ const jsonLd = {
         'Repository scores across six analysis dimensions',
         'Interactive Dependency Graph Visualizer',
         'Circular Dependency Detection',
-        'Conventional Commits Velocity Pulse',
-        'Dynamic SVG README Shields Badges',
+        'Committed secret and vulnerable npm package detection',
+        'Copyable AI fix prompts for every finding',
+        'Pull request status checks, merge blockers and failed job re-runs',
+        'SARIF, Markdown and JSON export',
+        'SVG score badge for README files',
         'Temporary working copy removed when processing finishes',
       ],
       offers: {
@@ -103,14 +110,14 @@ const jsonLd = {
       name: 'Arbor',
       url: appUrl,
       logo: `${appUrl}/logo.svg`,
-      sameAs: ['https://github.com/arborgit'],
+      sameAs: ['https://github.com/mdadeel/Arbor'],
     },
   ],
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-scroll-behavior="smooth" className="dark" suppressHydrationWarning>
+    <html lang="en" data-scroll-behavior="smooth" className={`dark ${sans.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         <script
           type="application/ld+json"
