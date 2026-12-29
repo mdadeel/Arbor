@@ -104,7 +104,7 @@ jobs:
           fail-on: critical
 ```
 
-Inputs are `path` (default `.`), `fail-on` (`none`, `warning` or `critical`) and `upload-sarif` (default `true`). Outputs are `sarif-file` and `exit-code`.
+Inputs are `path` (default `.`), `fail-on` (`none`, `warning` or `critical`) and `upload-sarif` (default `true`). Outputs are `sarif-file` and `exit-code`. Uploading SARIF needs the `security-events: write` permission shown above. `@main` follows the default branch; pin a commit SHA if you want a fixed version.
 
 ## Host Arbor yourself
 
@@ -115,7 +115,9 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-This starts PostgreSQL, creates the tables, runs the app and processes scans every 60 seconds.
+This starts PostgreSQL, creates the tables, runs the app and processes scans every 60 seconds. PostgreSQL is published on `127.0.0.1` only (port `POSTGRES_PORT`, default `5432`) for local tools; the app reaches it over the compose network. Replace the placeholder secrets in `.env` before exposing the app.
+
+For a single-container deployment without the compose `migrate` service, set `ARBOR_RUN_MIGRATIONS=true` and `scripts/docker-entrypoint.sh` runs `prisma db push` before starting the app.
 
 ### Vercel
 
@@ -142,14 +144,15 @@ Checked at startup in `src/lib/env.ts`:
 | `GITHUB_APP_SLUG` | no | `""` | Name in the GitHub App URL. Empty means the credentials belong to an OAuth App |
 | `GITHUB_WEBHOOK_SECRET` | no | `""` | Shared secret for GitHub `pull_request` webhooks (empty disables PR checks) |
 | `CRON_SECRET` | no | `""` | Bearer token for `/api/worker/process` |
-| `APP_URL` | no | `https://arborgit.vercel.app` | Canonical base URL |
+| `APP_URL` | no | `https://arborgit.vercel.app` | Canonical absolute base URL used in share, issue and PR-status links. Set it when self-hosting |
 | `CLONE_BASE_DIR` | no | `/tmp/arbor-clones` | Temporary clone directory |
-| `CLONE_TIMEOUT` | no | `60` | Clone timeout (seconds) |
+| `CLONE_TIMEOUT` | no | `60` | Clone timeout (whole seconds, greater than 0) |
 | `MAX_REPO_SIZE_MB` | no | `500` | Repository size limit |
 | `MAX_FILES` | no | `5000` | File count limit |
 | `MAX_FILE_SIZE_KB` | no | `100` | Per-file size limit |
 | `MAX_PARSE_FILES` | no | `2500` | Parsed file limit |
 | `ANALYSIS_TIMEOUT_MS` | no | `300000` | Analysis timeout |
+| `ARBOR_RUN_MIGRATIONS` | no | `false` | Docker image only: run `prisma db push` in the entrypoint before start |
 
 ## Frequently asked questions
 
