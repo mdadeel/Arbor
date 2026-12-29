@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { listFiles, readText } from './walk'
+import { listFiles, readRepoText } from './walk'
 import type { DetectedTechStack } from './types'
 
 const FRAMEWORKS: [string, string][] = [
@@ -76,7 +76,7 @@ const LANGUAGES: [RegExp, string][] = [
 
 function readJson(dir: string, file: string): Record<string, unknown> | null {
   try {
-    const text = readText(path.join(dir, file))
+    const text = readRepoText(dir, file)
     return text == null ? null : JSON.parse(text)
   } catch {
     return null

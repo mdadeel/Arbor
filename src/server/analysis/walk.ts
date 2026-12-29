@@ -22,7 +22,7 @@ function isIgnoredDirectory(name: string): boolean {
 
 /** Ordered rules from the repository's root `.gitignore` (64 KiB bound). */
 export function readGitignoreRules(rootDir: string): IgnoreRule[] {
-  const text = readText(path.join(rootDir, '.gitignore'), 64 * 1024)
+  const text = readRepoText(rootDir, '.gitignore', 64 * 1024)
   if (text == null) return []
   return parseIgnoreRules(text.split(/\r?\n/), { allowNegations: true })
 }
@@ -194,6 +194,48 @@ const CONFIG_NAMES = new Set([
 
 export function isConfigFile(file: string): boolean {
   return CONFIG_NAMES.has(path.basename(file))
+}
+
+/**
+ * Resolves `name` (a path relative to `repoDir`) to its real path, but only when it
+ * is a regular file that stays inside `repoDir` after every symlink is followed.
+ * Cloned repositories are untrusted: a root file such as `package-lock.json` or
+ * `.env.example` can be committed as a symlink to a host path or to another clone.
+ * Returns null when the file is missing, is not a regular file, or escapes the clone.
+ */
+export function resolveRepoFile(repoDir: string, name: string): string | null {
+  try {
+    const root = fs.realpathSync(repoDir)
+    const real = fs.realpathSync(path.join(repoDir, name))
+    const relative = path.relative(root, real)
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      return null
+    }
+    if (!fs.statSync(real).isFile()) return null
+    return real
+  } catch {
+    return null
+  }
+}
+
+/** True when an entry with this name exists in `repoDir`, even a dangling or escaping symlink. */
+export function repoEntryExists(repoDir: string, name: string): boolean {
+  try {
+    fs.lstatSync(path.join(repoDir, name))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** `readText` for a file inside `repoDir`; refuses symlinks that resolve outside it. */
+export function readRepoText(
+  repoDir: string,
+  name: string,
+  maxBytes = DEFAULT_MAX_FILE_SIZE_BYTES
+): string | null {
+  const file = resolveRepoFile(repoDir, name)
+  return file == null ? null : readText(file, maxBytes)
 }
 
 /** Reads bounded UTF-8 text only; binary and oversized files are deliberately skipped. */
