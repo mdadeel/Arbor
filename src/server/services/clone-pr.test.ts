@@ -96,3 +96,28 @@ describe('cloneRepo pull request mode', () => {
     }
   })
 })
+
+describe('cloneRepo repository visibility', () => {
+  it('returns the visibility GitHub reported in the size pre-check', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ size: 1, private: true }), { status: 200 }))
+    const result = await cloneRepo({
+      repoUrl: 'https://github.com/owner/repo',
+      repoFullName: 'owner/repo',
+      branch: 'main',
+      destination: path.join(os.tmpdir(), 'arbor-clone-visibility-test'),
+      token: 'gh-token',
+    })
+    expect(result.repoPrivate).toBe(true)
+  })
+
+  it('reports unknown visibility when the metadata lookup fails', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    const result = await cloneRepo({
+      repoUrl: 'https://github.com/owner/repo',
+      repoFullName: 'owner/repo',
+      branch: 'main',
+      destination: path.join(os.tmpdir(), 'arbor-clone-visibility-test'),
+    })
+    expect(result.repoPrivate).toBeNull()
+  })
+})

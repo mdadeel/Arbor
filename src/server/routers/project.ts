@@ -8,6 +8,8 @@ import { normalizeGitHubRepoUrl } from '@/lib/github-repo'
 import { SCAN_CADENCES, nextScanRun } from '@/lib/workflow'
 import { setPullRequestChecks } from '@/server/services/pull-request-checks'
 import { kickAnalysisQueue } from '@/server/services/analysis-queue'
+import { fetchRepositoryPrivacy } from '@/server/services/clone'
+import { resolveGitHubToken } from '@/server/services/github'
 import { getSecurityOverview } from '@/server/services/security-overview'
 import { consumeAnalysisQuota } from '@/server/services/quotas'
 import {
@@ -34,7 +36,22 @@ const repoInput = {
   repoFullName: z.string().min(3).max(200),
   repoUrl: z.string().url(),
   defaultBranch: z.string().min(1).max(100),
-  repoPrivate: z.boolean(),
+  /**
+   * Accepted for backwards compatibility and ignored: visibility gates the public
+   * badge, so the server reads it from GitHub instead of trusting the client.
+   */
+  repoPrivate: z.boolean().optional(),
+}
+
+/** GitHub's visibility for the repository; unknown is treated as private (fail closed). */
+async function detectRepositoryPrivacy(userId: string, repoFullName: string): Promise<boolean> {
+  let token: string | null = null
+  try {
+    token = (await resolveGitHubToken(userId)).token
+  } catch {
+    // No usable token: a public repository is still readable anonymously.
+  }
+  return (await fetchRepositoryPrivacy(repoFullName, token ?? undefined)) ?? true
 }
 
 export const projectRouter = router({
@@ -71,7 +88,8 @@ export const projectRouter = router({
     // scan, checked up-front so a refused request never leaves a half-initialized project.
     await consumeAnalysisQuota(userId)
 
-    const project = await createProject(userId, { ...input, repoFullName, repoUrl })
+    const repoPrivate = await detectRepositoryPrivacy(userId, repoFullName)
+    const project = await createProject(userId, { ...input, repoFullName, repoUrl, repoPrivate })
     await prisma.analysis.create({
       data: { projectId: project.id, branch: input.defaultBranch, status: 'queued' },
     })

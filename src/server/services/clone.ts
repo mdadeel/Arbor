@@ -8,6 +8,8 @@ import { gitPathEnv } from './git-env'
 export interface CloneResult {
   sha: string
   message: string
+  /** GitHub's visibility from the pre-clone metadata lookup; null when it could not be read. */
+  repoPrivate: boolean | null
 }
 
 export interface CloneRepoOptions {
@@ -20,28 +22,67 @@ export interface CloneRepoOptions {
   pullRequestNumber?: number
 }
 
-async function assertRepositoryWithinSizeLimit(repoFullName: string, token?: string): Promise<void> {
-  const repoPath = repoFullName.split('/').map(encodeURIComponent).join('/')
+function githubRepoPath(repoFullName: string): string {
+  return repoFullName.split('/').map(encodeURIComponent).join('/')
+}
+
+/**
+ * GET /repos/{owner}/{repo}, with the token first and anonymously when the token is
+ * expired or under-scoped (a public repository is still readable without it).
+ */
+async function requestRepositoryMetadata(repoPath: string, signal: AbortSignal, token?: string): Promise<Response> {
+  const request = (accessToken?: string) => fetch(`https://api.github.com/repos/${repoPath}`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Arbor-Repository-Analyzer',
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    redirect: 'error',
+    signal,
+    cache: 'no-store',
+  })
+  const response = await request(token)
+  if (token && [401, 403, 404].includes(response.status)) {
+    await response.body?.cancel()
+    return request()
+  }
+  return response
+}
+
+function visibilityFrom(metadata: { private?: unknown }): boolean | null {
+  return typeof metadata.private === 'boolean' ? metadata.private : null
+}
+
+/**
+ * Reads a repository's visibility from GitHub rather than trusting a client-supplied
+ * flag. Returns null when GitHub cannot be reached or does not show the repository;
+ * callers should then treat the repository as private (fail closed).
+ */
+export async function fetchRepositoryPrivacy(repoFullName: string, token?: string): Promise<boolean | null> {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), 8_000)
+  try {
+    const response = await requestRepositoryMetadata(githubRepoPath(repoFullName), controller.signal, token)
+    if (!response.ok) {
+      await response.body?.cancel()
+      return null
+    }
+    return visibilityFrom((await response.json()) as { private?: unknown })
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
+/** Fails when the repository is above the size limit; returns its visibility when known. */
+async function assertRepositoryWithinSizeLimit(repoFullName: string, token?: string): Promise<boolean | null> {
+  const repoPath = githubRepoPath(repoFullName)
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), 8_000)
 
   try {
-    const requestMetadata = (accessToken?: string) => fetch(`https://api.github.com/repos/${repoPath}`, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'Arbor-Repository-Analyzer',
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      },
-      redirect: 'error',
-      signal: controller.signal,
-      cache: 'no-store',
-    })
-    let response = await requestMetadata(token)
-    if (token && [401, 403, 404].includes(response.status)) {
-      // Expired/under-scoped credentials may still analyze a public repository.
-      await response.body?.cancel()
-      response = await requestMetadata()
-    }
+    const response = await requestRepositoryMetadata(repoPath, controller.signal, token)
 
     if (response.status === 404) {
       await response.body?.cancel()
@@ -56,13 +97,14 @@ async function assertRepositoryWithinSizeLimit(repoFullName: string, token?: str
       await response.body?.cancel()
       const hint = response.status === 403 ? 'rate limit' : `HTTP ${response.status}`
       console.warn(`[clone] Skipping GitHub size pre-check for ${repoPath} (${hint}); relying on clone timeout and file caps.`)
-      return
+      return null
     }
 
-    const metadata = (await response.json()) as { size?: unknown }
+    const metadata = (await response.json()) as { size?: unknown; private?: unknown }
+    const repoPrivate = visibilityFrom(metadata)
     if (typeof metadata.size !== 'number' || !Number.isFinite(metadata.size) || metadata.size < 0) {
       console.warn(`[clone] GitHub returned invalid repository size metadata for ${repoPath}; skipping size pre-check.`)
-      return
+      return repoPrivate
     }
 
     const maxKilobytes = env.MAX_REPO_SIZE_MB * 1024
@@ -71,6 +113,7 @@ async function assertRepositoryWithinSizeLimit(repoFullName: string, token?: str
         `Repository is ${Math.ceil(metadata.size / 1024)} MiB, above Arbor's ${env.MAX_REPO_SIZE_MB} MiB analysis limit.`
       )
     }
+    return repoPrivate
   } finally {
     clearTimeout(timeoutId)
   }
@@ -87,7 +130,7 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
   }
 
   const repoUrl = normalizeGitHubRepoUrl(opts.repoUrl, opts.repoFullName)
-  await assertRepositoryWithinSizeLimit(opts.repoFullName, opts.token)
+  const repoPrivate = await assertRepositoryWithinSizeLimit(opts.repoFullName, opts.token)
 
   const timeoutOptions = {
     timeout: { block: env.CLONE_TIMEOUT * 1000 },
@@ -152,7 +195,7 @@ export async function cloneRepo(opts: CloneRepoOptions): Promise<CloneResult> {
 
   // Keep `.git` for the worker's bounded churn lookup; the analysis runner
   // deletes the whole destination directory in its `finally` cleanup.
-  return { sha: sha.slice(0, 40), message: 'cloned' }
+  return { sha: sha.slice(0, 40), message: 'cloned', repoPrivate }
 }
 
 /** A per-analysis path prevents overlapping workers from deleting each other's clone. */
