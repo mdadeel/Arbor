@@ -88,28 +88,19 @@ env/
 .mimosa
 project plans
 
-# Documentation exclusions (keep curated architecture and operational guides tracked)
+# Documentation exclusions (keep curated docs tracked)
 /docs/*
-!/docs/backend-review-feature-roadmap.md
-!/docs/typecheck-baseline.md
-!/docs/worker-deployment.md
-!/docs/migration-deployment.md
-!/docs/sarif-github-code-scanning.md
-!/docs/self-hosting.md
 !/docs/production-readiness-review-2026-12-17.md
-!/docs/examples/
-!/docs/examples/arbor-audit-mdadeel-arbor.pdf
 
 # Case study artifacts (local portfolio notes)
 case-study/
 /dashboard-*.png
 
-# Core project documentation tracked
+# Local agent notes and tooling (not part of the project)
 CLAUDE.md
 AGENTS.md
-!README.md
-!LICENSE
 superpowers
+skills-lock.json
 
 # Vercel CLI entries. `vercel link` and `vercel env pull` each append `.env*` to the
 # end of this file, and git applies the LAST matching pattern, so that silently
