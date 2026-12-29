@@ -12,7 +12,6 @@ import {
   Loader2,
   Plus,
   RefreshCw,
-  Shield,
   Star,
   Trash2,
 } from 'lucide-react'

@@ -42,6 +42,10 @@ export interface TokenValidationResult {
 /**
  * Validates a GitHub token against GitHub's API using the mandatory User-Agent header.
  */
+function errorMessage(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : 'Failed to connect to GitHub'
+}
+
 export async function validateGitHubToken(token: string): Promise<TokenValidationResult> {
   try {
     const res = await fetch('https://api.github.com/user', {
@@ -80,8 +84,8 @@ export async function validateGitHubToken(token: string): Promise<TokenValidatio
       avatarUrl: data.avatar_url,
       scopes,
     }
-  } catch (err: any) {
-    return { valid: false, error: err.message ?? 'Failed to connect to GitHub' }
+  } catch (err: unknown) {
+    return { valid: false, error: errorMessage(err) }
   }
 }
 
@@ -124,7 +128,7 @@ export async function listUserAccounts(userId: string): Promise<GitHubAccountSum
     }
   }
 
-  return accounts.map((a: any) => ({
+  return accounts.map((a) => ({
     id: a.id,
     username: a.username,
     accountName: a.accountName,
@@ -565,8 +569,8 @@ export async function listUserRepos(
       isPublicFallback: false,
       username,
     }
-  } catch (err: any) {
-    return fetchPublicFallback(err.message ?? 'Failed to connect to GitHub')
+  } catch (err: unknown) {
+    return fetchPublicFallback(errorMessage(err))
   }
 }
 

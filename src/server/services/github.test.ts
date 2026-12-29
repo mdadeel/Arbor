@@ -3,8 +3,6 @@ import {
   validateGitHubToken,
   listUserAccounts,
   addGitHubAccount,
-  removeGitHubAccount,
-  setDefaultGitHubAccount,
   listUserRepos,
   resolveGitHubToken,
 } from './github'
