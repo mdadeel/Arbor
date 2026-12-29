@@ -17,10 +17,11 @@ export async function onRequestError(
   context: { routerKind: string; routePath: string; routeType: string }
 ) {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
-  const { reportError } = await import('@/lib/rollbar')
+  const { redactRequestPath, reportError } = await import('@/lib/rollbar')
   reportError(error, {
-    // Path and method only: headers can carry session cookies and bearer tokens.
-    path: request.path,
+    // Path and method only: headers can carry session cookies and bearer tokens,
+    // and the path itself can carry a share token or an OAuth code.
+    path: redactRequestPath(request.path),
     method: request.method,
     routerKind: context.routerKind,
     routePath: context.routePath,

@@ -52,6 +52,16 @@ export function isErrorReportingEnabled(): boolean {
 }
 
 /**
+ * A request path that is safe to send to the error tracker: the query string is
+ * dropped (OAuth callbacks carry `code` and `state` there) and the share-link
+ * capability token in `/share/<token>` is replaced.
+ */
+export function redactRequestPath(requestPath: string): string {
+  const [pathname] = requestPath.split(/[?#]/, 1)
+  return pathname.replace(/\/share\/[^/]+/g, '/share/[redacted]')
+}
+
+/**
  * Report a server-side error. Never throws and never rejects: a failure in the
  * reporter must not take down the request or the analysis worker it is reporting on.
  */

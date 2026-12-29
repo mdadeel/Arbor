@@ -26,7 +26,7 @@ export const authOptions: NextAuthOptions = {
         const githubProfile = profile as { id?: number | string; login?: string }
         const githubId = Number(githubProfile.id)
         if (!githubId || isNaN(githubId)) {
-          console.error('[NextAuth:signIn] Missing valid githubId in profile:', profile)
+          console.error('[NextAuth:signIn] Missing valid githubId in profile for login:', githubProfile.login ?? 'unknown')
           return false
         }
 

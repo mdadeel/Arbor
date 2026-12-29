@@ -10,6 +10,9 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch: {}
 
+# The job only calls an HTTPS endpoint; it needs no GITHUB_TOKEN scopes.
+permissions: {}
+
 concurrency:
   group: analysis-cron
   cancel-in-progress: false
@@ -37,8 +40,9 @@ jobs:
               echo "::error::Processor request failed (network error or timeout)."
               exit 1
             }
-          echo "HTTP $http"
-          cat response.json
+          # Logs of a public repository are public: print a summary, not the body.
+          summary=$(jq -r '"status=\(.status // "unknown") results=\((.results // []) | length)"' response.json 2>/dev/null || echo "unparsed response")
+          echo "HTTP $http ($summary)"
           case "$http" in
             2??) ;;
             401)
