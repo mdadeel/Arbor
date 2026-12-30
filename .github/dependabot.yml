@@ -24,3 +24,10 @@ updates:
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3
+
+  # Base images in the Dockerfile (compose-only images are not covered here).
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3

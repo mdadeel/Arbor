@@ -7,6 +7,7 @@ import {
   isForeignSourceFile,
   isSourceFile,
   readText,
+  resolveRepoFile,
 } from './walk'
 import { parseFile } from './ast'
 import { isStructuredLanguageFile, parseStructuredLanguageFile } from './languages'
@@ -412,8 +413,8 @@ export function runAnalysis(
   const weakSecrets = secretFindings.filter((finding) => finding.severity !== 'critical')
   const env = envCheck(repoDir, sourceEnvSet)
   const readmePath = ['README.md', 'readme.md', 'README', 'README.mdx']
-    .map((name) => path.join(repoDir, name))
-    .find((candidate) => fs.existsSync(candidate))
+    .map((name) => resolveRepoFile(repoDir, name))
+    .find((candidate): candidate is string => candidate != null)
   const readmeExists = readmePath != null
   // Presence alone says nothing: a one-line stub and a real guide both "have a README".
   let readmeBytes = 0

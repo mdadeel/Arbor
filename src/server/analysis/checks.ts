@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { readText } from './walk'
+import { readRepoText, readText, repoEntryExists } from './walk'
 import type { Finding, ImportGraph, ProjectStructure, UnsafeCall } from './types'
 
 interface SecretPattern {
@@ -198,10 +198,9 @@ export function envCheck(
   const exampleKeys = new Set<string>()
   let hasExample = false
   for (const name of ENV_EXAMPLE_FILES) {
-    const examplePath = path.join(repoDir, name)
-    if (!fs.existsSync(examplePath)) continue
+    if (!repoEntryExists(repoDir, name)) continue
     hasExample = true
-    const text = readText(examplePath)
+    const text = readRepoText(repoDir, name)
     if (text == null) continue
     for (const line of text.split(/\r?\n/)) {
       const m = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)=/)

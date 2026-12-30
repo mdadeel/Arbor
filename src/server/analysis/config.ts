@@ -1,7 +1,5 @@
-import * as fs from 'node:fs'
-import * as path from 'node:path'
 import { z } from 'zod'
-import { readText } from './walk'
+import { readText, repoEntryExists, resolveRepoFile } from './walk'
 
 export const ARBOR_CONFIG_FILE = '.arbor.json'
 const MAX_CONFIG_BYTES = 64 * 1024
@@ -24,13 +22,16 @@ export interface LoadedArborConfig {
 }
 
 export function loadArborConfig(repoDir: string): LoadedArborConfig {
-  const file = path.join(repoDir, ARBOR_CONFIG_FILE)
-  const text = readText(file, MAX_CONFIG_BYTES)
-  if (text == null) {
-    if (fs.existsSync(file)) {
-      return { config: {}, error: 'file is larger than 64 KiB or unreadable' }
+  const file = resolveRepoFile(repoDir, ARBOR_CONFIG_FILE)
+  if (file == null) {
+    if (repoEntryExists(repoDir, ARBOR_CONFIG_FILE)) {
+      return { config: {}, error: 'file is unreadable or a link that points outside the repository' }
     }
     return { config: {}, error: null }
+  }
+  const text = readText(file, MAX_CONFIG_BYTES)
+  if (text == null) {
+    return { config: {}, error: 'file is larger than 64 KiB or unreadable' }
   }
 
   let raw: unknown

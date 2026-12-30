@@ -140,6 +140,22 @@ describe('scanDependencyVulnerabilities', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('refuses a lockfile symlinked outside the repository and makes no requests', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'arbor-osv-outside-'))
+    try {
+      fs.writeFileSync(path.join(outside, 'package-lock.json'), lockfile)
+      fs.symlinkSync(path.join(outside, 'package-lock.json'), path.join(repoDir, 'package-lock.json'))
+
+      const findings = await scanDependencyVulnerabilities(repoDir)
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(findings).toHaveLength(1)
+      expect(findings[0]).toMatchObject({ id: 'dependency-scan-unavailable', severity: 'warning' })
+      expect(findings[0].detail).toContain('outside the repository')
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
   it('uses npm-shrinkwrap.json when present and reports malformed lockfiles', async () => {
     fs.writeFileSync(path.join(repoDir, 'npm-shrinkwrap.json'), lockfile)
     fetchMock.mockResolvedValueOnce(jsonResponse({ results: [{}, {}, {}] }))

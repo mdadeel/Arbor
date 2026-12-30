@@ -188,3 +188,23 @@ describe('processRepositoryAnalysis dependency advisory merge', () => {
     )
   })
 })
+
+describe('processRepositoryAnalysis repository visibility', () => {
+  it('refreshes the stored visibility from GitHub on a branch scan', async () => {
+    hoisted.cloneRepo.mockResolvedValue({ sha: 'abc123', repoPrivate: true })
+
+    await processRepositoryAnalysis('a1', { deadlineMs: Date.now() + 120_000 })
+
+    const projectUpdate = vi.mocked(prisma.project.update).mock.calls[0][0]
+    expect(projectUpdate.data).toMatchObject({ repoPrivate: true })
+  })
+
+  it('leaves the stored visibility alone when GitHub did not report it', async () => {
+    hoisted.cloneRepo.mockResolvedValue({ sha: 'abc123', repoPrivate: null })
+
+    await processRepositoryAnalysis('a1', { deadlineMs: Date.now() + 120_000 })
+
+    const projectUpdate = vi.mocked(prisma.project.update).mock.calls[0][0]
+    expect(projectUpdate.data).not.toHaveProperty('repoPrivate')
+  })
+})

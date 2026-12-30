@@ -15,13 +15,13 @@ export const env = createEnv({
     ENCRYPTION_KEY_ID: z.string().regex(/^[a-zA-Z0-9_-]+$/).default('v1'),
     ENCRYPTION_PREVIOUS_SECRETS: z.string().default(''),
     CLONE_BASE_DIR: z.string().default('/tmp/arbor-clones'),
-    CLONE_TIMEOUT: z.coerce.number().default(60),
+    CLONE_TIMEOUT: z.coerce.number().int().positive().default(60),
     MAX_REPO_SIZE_MB: z.coerce.number().int().positive().default(500),
     MAX_FILES: z.coerce.number().int().positive().default(5000),
     MAX_FILE_SIZE_KB: z.coerce.number().int().positive().default(100),
     MAX_PARSE_FILES: z.coerce.number().int().positive().default(2500),
     ANALYSIS_TIMEOUT_MS: z.coerce.number().int().positive().default(300000),
-    APP_URL: z.string().default('https://arborgit.vercel.app'),
+    APP_URL: z.string().url().default('https://arborgit.vercel.app'),
     CRON_SECRET: z.string().default(''),
     // Optional. The Vercel Rollbar integration injects its own suffixed name, which
     // src/lib/rollbar.ts discovers; set this explicitly when self-hosting.

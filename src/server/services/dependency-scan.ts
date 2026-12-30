@@ -1,10 +1,8 @@
 // Dependency vulnerability lookup via OSV.dev. Runs in the analysis worker
 // after the pure static engine so runAnalysis stays offline and deterministic.
-import * as fs from 'node:fs'
-import * as path from 'node:path'
 import { disabledRuleIds, loadArborConfig } from '@/server/analysis/config'
 import { enrichFinding } from '@/server/analysis/finding-guidance'
-import { readText } from '@/server/analysis/walk'
+import { readText, repoEntryExists, resolveRepoFile } from '@/server/analysis/walk'
 import type { Finding } from '@/server/analysis/types'
 import {
   buildDependencyFindings,
@@ -142,7 +140,7 @@ export async function scanDependencyVulnerabilities(
   options: DependencyScanOptions = {}
 ): Promise<Finding[]> {
   const timeoutMs = Math.max(0, options.timeoutMs ?? OSV_TIMEOUT_MS)
-  const lockfile = LOCKFILE_CANDIDATES.find((name) => fs.existsSync(path.join(repoDir, name)))
+  const lockfile = LOCKFILE_CANDIDATES.find((name) => repoEntryExists(repoDir, name))
   if (!lockfile) return []
 
   const { config } = loadArborConfig(repoDir)
@@ -152,7 +150,11 @@ export async function scanDependencyVulnerabilities(
       .filter((finding) => !disabled.has(finding.ruleId ?? finding.id))
       .map((finding) => enrichFinding(finding))
 
-  const text = readText(path.join(repoDir, lockfile), MAX_LOCKFILE_BYTES)
+  const lockfilePath = resolveRepoFile(repoDir, lockfile)
+  if (lockfilePath == null) {
+    return finalize([dependencyUnavailableFinding(`${lockfile} is unreadable or a link that points outside the repository`)])
+  }
+  const text = readText(lockfilePath, MAX_LOCKFILE_BYTES)
   if (text == null) {
     return finalize([dependencyUnavailableFinding(`${lockfile} is larger than 8 MiB or unreadable`)])
   }

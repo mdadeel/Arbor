@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Babel AST nodes are untyped here;
+   typing them needs @babel/types listed as a direct dependency. */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { parse, type ParserPlugin } from '@babel/parser'

@@ -88,3 +88,14 @@ describe('reportError', () => {
     expect(() => reportError(new Error('boom'))).not.toThrow()
   })
 })
+
+describe('redactRequestPath', () => {
+  it('removes share tokens and query strings before reporting', async () => {
+    const { redactRequestPath } = await loadWith({})
+    expect(redactRequestPath('/share/abc123secret')).toBe('/share/[redacted]')
+    expect(redactRequestPath('/share/abc123secret/extra')).toBe('/share/[redacted]/extra')
+    expect(redactRequestPath('/api/auth/callback/github?code=xyz&state=s')).toBe('/api/auth/callback/github')
+    expect(redactRequestPath('/projects/repo#tab')).toBe('/projects/repo')
+    expect(redactRequestPath('/dashboard')).toBe('/dashboard')
+  })
+})

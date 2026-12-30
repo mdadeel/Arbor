@@ -163,7 +163,7 @@ export async function processRepositoryAnalysis(
     }
     await recordStep(analysisId, 'clone')
 
-    const { sha } = await cloneRepo({
+    const { sha, repoPrivate } = await cloneRepo({
       repoUrl: project.repoUrl,
       repoFullName: project.repoFullName,
       branch: analysis.branch,
@@ -252,6 +252,9 @@ export async function processRepositoryAnalysis(
                 detectedStack: json(report.techStack),
                 latestScores: json(scores),
                 lastAnalyzedAt: new Date(),
+                // Keep visibility in step with GitHub so a repo made private later stops
+                // exposing its score through the public badge.
+                ...(typeof repoPrivate === 'boolean' ? { repoPrivate } : {}),
               },
             }),
           ]
